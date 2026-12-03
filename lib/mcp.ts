@@ -16,7 +16,7 @@ async function handle(message: JsonRpcMessage, organizerId: string) {
   const { id, method, params = {} } = message;
   if (method === "initialize") {
     const requested = typeof params.protocolVersion === "string" ? params.protocolVersion : "";
-    return reply(id, { protocolVersion: SUPPORTED_VERSIONS.includes(requested) ? requested : SUPPORTED_VERSIONS[1], capabilities: { tools: { listChanged: false } }, serverInfo: { name: "family-drill", title: "Family Drill", version: "1.0.0" }, instructions: MCP_INSTRUCTIONS });
+    return reply(id, { protocolVersion: SUPPORTED_VERSIONS.includes(requested) ? requested : SUPPORTED_VERSIONS[0], capabilities: { tools: { listChanged: false } }, serverInfo: { name: "family-drill", title: "Family Drill", version: "1.0.0" }, instructions: MCP_INSTRUCTIONS });
   }
   if (method === "ping") return reply(id, {});
   if (method === "tools/list") return reply(id, { tools: botTools.map(({ name, title, description, inputSchema, readOnly }) => ({ name, title, description, inputSchema, annotations: { title, readOnlyHint: readOnly, destructiveHint: name === "remove_member", openWorldHint: name === "send_drill" || name === "add_member" } })) });

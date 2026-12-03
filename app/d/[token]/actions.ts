@@ -1,6 +1,6 @@
 "use server";
 import { redirect } from "next/navigation";
-import { recordLureOpened, recordReveal } from "../../../lib/store";
+import { optOutByDrillToken, recordLureOpened, recordReveal } from "../../../lib/store";
 
 export async function confirm(token: string) {
   await recordLureOpened(token);
@@ -11,4 +11,9 @@ export async function confirm(token: string) {
 // page without running scripts, so they never reach this.
 export async function markRevealed(token: string) {
   await recordReveal(token);
+}
+
+export async function stopDrills(token: string) {
+  await optOutByDrillToken(token);
+  redirect(`/d/${token}?stopped=1`);
 }

@@ -121,4 +121,14 @@ export async function cancelScheduledDrills(organizerId: string, scope: { member
   }
   return cancelled;
 }
+// The recipient's own way out: the lesson page link stops their drills without going through the organizer.
+export async function optOutByDrillToken(token: string) {
+  await ensureSchema();
+  const [row] = await db.select({ memberId: members.id, optedOutAt: members.optedOutAt, organizerId: householdAgreements.organizerId }).from(attempts).innerJoin(members, eq(attempts.memberId, members.id)).innerJoin(householdAgreements, eq(members.householdId, householdAgreements.id)).where(eq(attempts.drillToken, token));
+  if (!row) return false;
+  if (!row.optedOutAt) await db.update(members).set({ optedOutAt: new Date() }).where(eq(members.id, row.memberId));
+  await cancelScheduledDrills(row.organizerId, { memberId: row.memberId });
+  return true;
+}
+export async function isOptedOutByDrillToken(token: string) { await ensureSchema(); const [row] = await db.select({ optedOutAt: members.optedOutAt }).from(attempts).innerJoin(members, eq(attempts.memberId, members.id)).where(eq(attempts.drillToken, token)); return Boolean(row?.optedOutAt); }
 export async function recordReport(organizerId: string, drillId: string) { const found = await findAttemptById(organizerId, drillId); if (found) await addEvent(found, "drill.reported", "The member spotted the drill and reported it to the organizer."); return found; }
