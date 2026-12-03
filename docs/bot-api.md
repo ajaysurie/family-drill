@@ -6,7 +6,7 @@ This is the contract between an eggbot and Family Drill. An eggbot can be any as
 
 All three routes call the same registry in `lib/bot-tools.ts`, so they share validation, hints, and safety checks.
 
-1. **MCP.** Use `POST /api/mcp` with the bearer header, or `POST /api/mcp/<bot_token>` for clients that can only store a URL. The server is stateless Streamable HTTP. It takes JSON-RPC 2.0 over POST, answers with `application/json`, and uses no SSE stream or session header. It supports `initialize`, `ping`, `tools/list`, and `tools/call`. Notifications return `202`, and `GET` returns `405`.
+1. **MCP.** Use `POST /api/mcp` with the bearer header, or `POST /api/mcp/<bot_token>` for clients that can only store a URL. The server is stateless Streamable HTTP. It takes JSON-RPC 2.0 over POST, answers with `application/json`, and uses no SSE stream or session header. It speaks MCP 2026-07-28 (no handshake; `server/discover`, `ping`, `tools/list`, and `tools/call`, with the `MCP-Protocol-Version`, `Mcp-Method`, and `Mcp-Name` headers checked against the body) and the earlier revisions back to 2024-11-05 (`initialize` first). Notifications return `202`, and `GET` returns `405`.
 2. **HTTPS tools.** Send `POST /api/bot/tools/<tool_name>` with a JSON object of arguments. An empty body counts as `{}`. `GET /api/bot/tools` lists every tool with its JSON schema, and `/openapi.json` describes the same operations.
 3. **REST routes.** The routes below remain for existing bots.
 

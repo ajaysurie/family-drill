@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { and, eq, gt, isNull } from "drizzle-orm";
 import { fetchClientMetadata, isMetadataClientId } from "./client-metadata";
 import { db, ensureSchema } from "./db";
+import { appBaseUrl } from "./email-assets";
 import { oauthClients, oauthCodes } from "./schema";
 import { verifyInstall } from "./store";
 
@@ -12,7 +13,7 @@ export const OAUTH_SCOPE = "family-drill";
 const CODE_TTL_MS = 10 * 60_000;
 const BLOCKED_SCHEMES = new Set(["javascript:", "data:", "file:", "vbscript:", "about:"]);
 
-export const corsHeaders = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS", "Access-Control-Allow-Headers": "Content-Type, Authorization, Mcp-Protocol-Version, Mcp-Session-Id" };
+export const corsHeaders = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS", "Access-Control-Allow-Headers": "Content-Type, Authorization, Mcp-Protocol-Version, Mcp-Session-Id, Mcp-Method, Mcp-Name" };
 
 export const authorizationServerMetadata = (base: string) => ({
   issuer: base,
@@ -24,6 +25,7 @@ export const authorizationServerMetadata = (base: string) => ({
   code_challenge_methods_supported: ["S256"],
   token_endpoint_auth_methods_supported: ["none"],
   client_id_metadata_document_supported: true,
+  authorization_response_iss_parameter_supported: true,
   scopes_supported: [OAUTH_SCOPE],
 });
 
@@ -39,6 +41,16 @@ export function isAllowedRedirect(uri: string) {
   } catch {
     return false;
   }
+}
+
+// Every redirect back to the assistant names this server as issuer (RFC 9207), so a client talking
+// to several authorization servers can tell which one answered.
+export function authorizationResponse(redirectUri: string, values: Record<string, string>, state?: string) {
+  const url = new URL(redirectUri);
+  for (const [key, value] of Object.entries(values)) url.searchParams.set(key, value);
+  if (state) url.searchParams.set("state", state);
+  url.searchParams.set("iss", appBaseUrl());
+  return url.toString();
 }
 
 export const pkceChallenge = (verifier: string) => createHash("sha256").update(verifier).digest("base64url");
@@ -75,7 +87,7 @@ export async function parseAuthorizeRequest(params: Record<string, string | unde
   if (!client) return { error: params.client_id && isMetadataClientId(params.client_id) ? "Family Drill couldn't read this assistant's connection details. Try adding the connector again in a minute." : "This assistant isn't registered with Family Drill. Try adding the connector again." };
   const redirectUri = params.redirect_uri ?? (client.redirectUris.length === 1 ? client.redirectUris[0] : undefined);
   if (!redirectUri || !client.redirectUris.includes(redirectUri)) return { error: "The assistant sent a return address Family Drill doesn't recognize." };
-  const back = (error: string) => { const url = new URL(redirectUri); url.searchParams.set("error", error); if (params.state) url.searchParams.set("state", params.state); return { error, redirect: url.toString() }; };
+  const back = (error: string) => ({ error, redirect: authorizationResponse(redirectUri, { error }, params.state) });
   if (params.response_type !== "code") return back("unsupported_response_type");
   if (!params.code_challenge || params.code_challenge_method !== "S256") return back("invalid_request");
   return { request: { clientId: client.id, clientName: client.name, redirectUri, state: params.state, codeChallenge: params.code_challenge } };
@@ -86,10 +98,7 @@ export async function issueCode(organizerId: string, request: AuthorizeRequest) 
   if (!install) return;
   const code = randomBytes(32).toString("base64url");
   await db.insert(oauthCodes).values({ code, clientId: request.clientId, organizerId, redirectUri: request.redirectUri, codeChallenge: request.codeChallenge, expiresAt: new Date(Date.now() + CODE_TTL_MS) });
-  const url = new URL(request.redirectUri);
-  url.searchParams.set("code", code);
-  if (request.state) url.searchParams.set("state", request.state);
-  return url.toString();
+  return authorizationResponse(request.redirectUri, { code }, request.state);
 }
 
 export async function exchangeCode(form: URLSearchParams) {
