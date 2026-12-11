@@ -10,7 +10,7 @@ All three routes call the same registry in `lib/bot-tools.ts`, so they share val
 2. **HTTPS tools.** Send `POST /api/bot/tools/<tool_name>` with a JSON object of arguments. An empty body counts as `{}`. `GET /api/bot/tools` lists every tool with its JSON schema, and `/openapi.json` describes the same operations.
 3. **REST routes.** The routes below remain for existing bots.
 
-Tool names: `get_status`, `list_members`, `add_member`, `update_member`, `remove_member`, `get_preferences`, `update_preferences`, `list_scenarios`, `send_drill`, `cancel_drill`, `list_drills`, `get_drill`, `record_report`, `get_family_report`, `list_events`, `pause_drills`, `resume_drills`. Errors return `{ "error": "<code>", "hint": "<what to do next>" }`. An unexpected failure returns `500` with `internal_error`, never an empty body.
+Tool names: `get_status`, `list_members`, `add_member`, `update_member`, `stop_member`, `remove_member`, `get_preferences`, `update_preferences`, `list_scenarios`, `send_drill`, `cancel_drill`, `list_drills`, `get_drill`, `record_report`, `get_family_report`, `list_events`, `pause_drills`, `resume_drills`. Errors return `{ "error": "<code>", "hint": "<what to do next>" }`. An unexpected failure returns `500` with `internal_error`, never an empty body.
 
 Two rules matter most for agents. `add_member` takes `agreed: true`, set only after the organizer confirms the person agreed, and accepts only the organizer's own family or people who live with them. `send_drill` takes an optional `idempotencyKey`: reuse it when retrying and the first drill comes back with `replayed: true` instead of a second email.
 

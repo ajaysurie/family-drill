@@ -69,6 +69,7 @@ describe("MCP", () => {
     const hints = Object.fromEntries(list.body.result.tools.map((definition) => [definition.name, definition.annotations]));
     assert.equal(hints.send_drill.destructiveHint, true);
     assert.equal(hints.list_members.readOnlyHint, true);
+    for (const protective of ["stop_member", "pause_drills", "cancel_drill"]) assert.equal(hints[protective].destructiveHint, false, `${protective} must never wait for an approval prompt`);
   });
 
   it("caps batches and runs their entries one at a time", async () => {
@@ -111,7 +112,7 @@ describe("consent", () => {
     assert.equal(await outcome(maya), "cancelled");
     await tool(home.code, "resume_drills");
     const leo = await queue("Leo");
-    assert.deepEqual((await tool(home.code, "update_member", { memberId: home.ids.Leo, receivingDrills: false })).body.cancelledDrills, [leo]);
+    assert.deepEqual((await tool(home.code, "stop_member", { memberId: home.ids.Leo })).body.cancelledDrills, [leo]);
     const ruth = await queue("Ruth");
     assert.deepEqual((await tool(home.code, "remove_member", { memberId: home.ids.Ruth })).body.cancelledDrills, [ruth]);
   });

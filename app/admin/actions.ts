@@ -8,7 +8,7 @@ import { createBotDrill, setPaused } from "../../lib/store";
 export async function sendDrill(formData: FormData) {
   const session = await auth();
   if (!session?.user?.id) redirect("/login");
-  const result = await createBotDrill(session.user.id, String(formData.get("memberId")), String(formData.get("scenarioId") ?? "surprise"));
+  const result = await createBotDrill(session.user.id, String(formData.get("memberId")), String(formData.get("scenarioId") ?? "surprise"), undefined, { createdVia: "web" });
   if ("error" in result) redirect(`/admin?sendError=${result.error}`);
   revalidatePath("/admin");
   const at = result.attempt.scheduledFor;

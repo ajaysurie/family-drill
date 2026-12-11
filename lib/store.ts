@@ -28,7 +28,7 @@ const agreement = (row: typeof householdAgreements.$inferSelect & { organizerNam
 const attempt = (row: typeof attempts.$inferSelect): Attempt => ({ id: row.id, memberId: row.memberId, scenarioId: row.scenarioId, drillToken: row.drillToken, createdAt: row.createdAt.toISOString(), scheduledFor: row.scheduledFor?.toISOString(), providerMessageId: row.providerMessageId });
 const publicInstall = (row: typeof botInstalls.$inferSelect & { organizerEmail?: string | null }): Omit<BotInstall, "token"> => ({ active: Boolean(row.active), organizerEmail: row.organizerEmail ?? null, caps, householdPaused: Boolean(row.householdPaused) });
 const stoppedBy = (row: { optedOutAt: Date | null; optedOutBy: string | null }): StoppedBy | null => row.optedOutAt ? (row.optedOutBy === "member" ? "member" : "organizer") : null;
-const toMember = (row: typeof members.$inferSelect): Member => ({ id: row.id, name: row.name, email: row.email, householdId: row.householdId, receivingDrills: !row.optedOutAt, stoppedBy: stoppedBy(row), relationship: row.relationship });
+const toMember = (row: typeof members.$inferSelect): Member => ({ id: row.id, name: row.name, email: row.email, householdId: row.householdId, receivingDrills: !row.optedOutAt, stoppedBy: stoppedBy(row), relationship: row.relationship, agreedAt: row.agreedAt?.toISOString() ?? null, agreedVia: row.agreedVia });
 
 type LogKind = "drill" | "heads-up" | "member.added" | "member.stopped" | "member.restarted";
 async function householdIdFor(organizerId: string, q: Db = db) { const [row] = await q.select({ id: householdAgreements.id }).from(householdAgreements).where(eq(householdAgreements.organizerId, organizerId)); return row?.id; }
@@ -68,7 +68,8 @@ export async function getMembers(organizerId: string, q: Db = db): Promise<Membe
 
 export type AddMemberError = "household_not_found" | "member_exists" | "household_full" | "stopped_themselves" | "add_limit";
 // Callers validate name and email first (lib/validation.ts).
-export async function addMember(organizerId: string, name: string, email: string, relationship: string | null = null): Promise<{ member: Member } | { error: AddMemberError }> {
+// agreedVia records where the organizer confirmed the person agreed ("assistant" or "web"), with the time.
+export async function addMember(organizerId: string, name: string, email: string, relationship: string | null = null, agreedVia = "assistant"): Promise<{ member: Member } | { error: AddMemberError }> {
   return withHouseholdLock(organizerId, async (q) => {
     const householdId = await householdIdFor(organizerId, q);
     if (!householdId) return { error: "household_not_found" };
@@ -77,7 +78,7 @@ export async function addMember(organizerId: string, name: string, email: string
     if (existing.length >= MAX_MEMBERS) return { error: "household_full" };
     if (await stoppedThemselves(householdId, address, q)) return { error: "stopped_themselves" };
     if (await countLog(householdId, "member.added", new Date(Date.now() - DAY), undefined, q) >= LIMITS.newMembersPerDay) return { error: "add_limit" };
-    const [created] = await q.insert(members).values({ name: name.trim(), email: address, householdId, relationship }).returning();
+    const [created] = await q.insert(members).values({ name: name.trim(), email: address, householdId, relationship, agreedAt: now(), agreedVia }).returning();
     await writeLog(householdId, "member.added", { memberId: created.id, email: address }, q);
     return { member: toMember(created) };
   });
@@ -189,7 +190,8 @@ type PlannedDrill = { attempt: Attempt; member: Member; scenario: Scenario };
 // The checks and the insert run under the household lock, so parallel calls can't slip past the hourly
 // limit or all land on the same person. The email is sent after the lock is released. With an
 // idempotencyKey, a retry returns the first drill instead of sending another.
-export async function createBotDrill(organizerId: string, memberId?: string, scenarioId = "surprise", sendAt?: string, options: { idempotencyKey?: string } = {}): Promise<{ error: DrillRequestError } | (PlannedDrill & { replayed?: boolean })> {
+// createdVia says who asked for the drill ("assistant" or "web"), so an assistant can tell its own drills from the dashboard's.
+export async function createBotDrill(organizerId: string, memberId?: string, scenarioId = "surprise", sendAt?: string, options: { idempotencyKey?: string; createdVia?: string } = {}): Promise<{ error: DrillRequestError } | (PlannedDrill & { replayed?: boolean })> {
   const plan = await withHouseholdLock(organizerId, async (q): Promise<{ error: DrillRequestError } | { replay: PlannedDrill } | { planned: PlannedDrill }> => {
     if (!await canOperate(organizerId, q)) return { error: "install_inactive_or_paused" };
     const householdId = (await householdIdFor(organizerId, q))!;
@@ -235,7 +237,7 @@ export async function createBotDrill(organizerId: string, memberId?: string, sce
     if (scenarioId !== "surprise" && !requested) return { error: "scenario_not_found" };
     if (requested && !eligible.includes(requested)) return { error: "scenario_disabled" };
     const scenario = requested ?? pickScenario(eligible, history, member.id);
-    const [created] = await q.insert(attempts).values({ memberId: member.id, scenarioId: scenario.id, scheduledFor: deliverAt, createdAt: now(), idempotencyKey: key }).returning();
+    const [created] = await q.insert(attempts).values({ memberId: member.id, scenarioId: scenario.id, scheduledFor: deliverAt, createdAt: now(), idempotencyKey: key, createdVia: options.createdVia ?? "assistant" }).returning();
     await writeLog(householdId, "drill", { memberId: member.id, email: member.email }, q);
     return { planned: { attempt: attempt(created), member, scenario } };
   });
@@ -283,14 +285,14 @@ export async function getBotEvents(organizerId: string, since?: string): Promise
   const cutoff = since && index < 0 ? Date.parse(since) : NaN;
   return items.filter((item, itemIndex) => itemIndex > index && (Number.isNaN(cutoff) || item.time.valueOf() > cutoff)).map(({ time, ...item }) => ({ ...item, at: time.toISOString() }));
 }
-export type DrillSummary = DrillStatus & { drillId: string; memberId: string; memberName: string; scenarioId: string; scenarioLabel: string; fromName: string; brand: string; category: ScenarioCategory; createdAt: string; scheduledFor?: string };
+export type DrillSummary = DrillStatus & { drillId: string; memberId: string; memberName: string; scenarioId: string; scenarioLabel: string; fromName: string; brand: string; category: ScenarioCategory; createdAt: string; scheduledFor?: string; createdVia: string | null };
 export async function listDrills(organizerId: string, memberId?: string): Promise<DrillSummary[]> {
   await ensureSchema();
   const rows = await db.select({ attempt: attempts, memberName: members.name }).from(attempts).innerJoin(members, eq(attempts.memberId, members.id)).innerJoin(householdAgreements, and(eq(members.householdId, householdAgreements.id), eq(householdAgreements.organizerId, organizerId))).where(memberId ? eq(attempts.memberId, memberId) : undefined).orderBy(desc(attempts.createdAt));
   const events = rows.length ? await db.select({ attemptId: drillEvents.attemptId, type: drillEvents.type }).from(drillEvents).where(inArray(drillEvents.attemptId, rows.map(({ attempt: row }) => row.id))) : [];
   return rows.map(({ attempt: row, memberName }) => {
     const scenario = scenarios.find((item) => item.id === row.scenarioId);
-    return { drillId: row.id, memberId: row.memberId, memberName, scenarioId: row.scenarioId, scenarioLabel: scenario?.subject ?? row.scenarioId, fromName: scenario?.fromName ?? "", brand: scenario ? brands[scenario.brandId].name : "", category: scenario?.category ?? "delivery", createdAt: row.createdAt.toISOString(), scheduledFor: row.scheduledFor?.toISOString(), ...drillStatus(events.filter((event) => event.attemptId === row.id).map((event) => event.type), row.scheduledFor ?? undefined) };
+    return { drillId: row.id, memberId: row.memberId, memberName, scenarioId: row.scenarioId, scenarioLabel: scenario?.subject ?? row.scenarioId, fromName: scenario?.fromName ?? "", brand: scenario ? brands[scenario.brandId].name : "", category: scenario?.category ?? "delivery", createdAt: row.createdAt.toISOString(), scheduledFor: row.scheduledFor?.toISOString(), createdVia: row.createdVia, ...drillStatus(events.filter((event) => event.attemptId === row.id).map((event) => event.type), row.scheduledFor ?? undefined) };
   });
 }
 export async function getFamilyReport(organizerId: string) {
@@ -352,6 +354,21 @@ export async function restartByDrillToken(token: string) {
   await db.update(members).set({ optedOutAt: null, optedOutBy: null }).where(eq(members.id, row.memberId));
   await writeLog(row.householdId, "member.restarted", { memberId: row.memberId, email: row.email });
   return true;
+}
+// The heads-up link can also undo a stop, but only one the relative made themselves.
+export async function restartByMemberId(memberId: string) {
+  await ensureSchema();
+  const [row] = await memberById(memberId);
+  if (!row || row.optedOutBy !== "member") return false;
+  await db.update(members).set({ optedOutAt: null, optedOutBy: null }).where(eq(members.id, row.memberId));
+  await writeLog(row.householdId, "member.restarted", { memberId: row.memberId, email: row.email });
+  return true;
+}
+export async function headsUpSentAt(organizerId: string, memberId: string) {
+  const householdId = await householdIdFor(organizerId);
+  if (!householdId) return undefined;
+  const [row] = await db.select({ createdAt: householdLog.createdAt }).from(householdLog).where(and(eq(householdLog.householdId, householdId), eq(householdLog.kind, "heads-up"), eq(householdLog.memberId, memberId))).orderBy(desc(householdLog.createdAt)).limit(1);
+  return row?.createdAt;
 }
 export async function getStopContext(memberId: string) { await ensureSchema(); const [row] = await memberById(memberId); return row ? { name: row.name, organizerName: row.organizerName?.trim() || null, stoppedBy: stoppedBy(row) } : undefined; }
 export async function optOutByMemberId(memberId: string) { await ensureSchema(); const [row] = await memberById(memberId); if (!row) return false; await stopThemselves(row); return true; }

@@ -27,7 +27,7 @@ export async function createMember(_previous: AddMemberState, formData: FormData
   const name = cleanName(formData.get("name")), email = cleanEmail(formData.get("email"));
   if (!name) return { error: "Enter a first name using letters only, up to 40 characters." };
   if (!email) return { error: "Enter a valid email address." };
-  const result = await addMember(session.user.id, name, email);
+  const result = await addMember(session.user.id, name, email, null, "web");
   if ("error" in result) return { error: addErrors[result.error] };
   const headsUp = formData.get("headsUp") === "on" ? await sendHeadsUp(session.user.id, result.member.id) : undefined;
   revalidatePath("/household");
