@@ -11,9 +11,10 @@ import { NavLink } from "./nav-link";
 import "./styles.css";
 
 // Served from this site, so pages (including relatives' lesson pages) make no requests to Google Fonts.
-// No metric-matched fallback: symbols the fonts lack, such as arrows, keep coming from the system font as before.
-const bodyFont = DM_Sans({ subsets: ["latin"], variable: "--font-body", adjustFontFallback: false });
-const displayFont = Manrope({ subsets: ["latin"], variable: "--font-display", adjustFontFallback: false });
+const bodyFont = DM_Sans({ subsets: ["latin"] });
+const displayFont = Manrope({ subsets: ["latin"] });
+// Only each font's own name: symbols the fonts lack, such as arrows, keep coming from the system font, not an Arial stand-in.
+const fontVariables = { "--font-body": bodyFont.style.fontFamily.split(",")[0], "--font-display": displayFont.style.fontFamily.split(",")[0] } as React.CSSProperties;
 
 const description = "Your AI assistant sends your family safe, surprise scam-practice emails. Every company is invented, Family Drill never asks for passwords or card numbers, and a click opens a short lesson.";
 
@@ -28,7 +29,7 @@ export const metadata: Metadata = {
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const session = await auth();
-  return <html lang="en" className={`${bodyFont.variable} ${displayFont.variable}`}><body>
+  return <html lang="en" style={fontVariables}><body>
     <header><Link href="/" className="brand"><Image src="/brand/house-icon.svg" alt="" width={34} height={34} /> Family Drill</Link><nav aria-label="Main navigation"><NavLink href="/#how">How it works</NavLink><NavLink href="/examples">Practice emails</NavLink><NavLink href="/learn">Teach your family</NavLink>{session?.user
       ? <><form action={logOut}><button className="nav-link-button">Sign out</button></form><NavLink className="nav-cta" href="/install">Your setup</NavLink></>
       : <><NavLink href="/login">Organizer sign in</NavLink><NavLink className="nav-cta" href="/docs/bot">Get started</NavLink></>}</nav></header>
