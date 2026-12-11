@@ -4,9 +4,8 @@ import Image from "next/image";
 import Link from "next/link";
 import { Analytics } from "@vercel/analytics/next";
 import { SpeedInsights } from "@vercel/speed-insights/next";
-import { auth } from "../auth";
 import { appBaseUrl } from "../lib/email-assets";
-import { logOut } from "./login/actions";
+import { HeaderAccount } from "./header-account";
 import { NavLink } from "./nav-link";
 import "./styles.css";
 
@@ -27,12 +26,10 @@ export const metadata: Metadata = {
   twitter: { card: "summary_large_image" },
 };
 
-export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  const session = await auth();
+// Static, so public pages come from the cache. HeaderAccount checks the session after the page loads.
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return <html lang="en" style={fontVariables}><body>
-    <header><Link href="/" className="brand"><Image src="/brand/house-icon.svg" alt="" width={34} height={34} /> Family Drill</Link><nav aria-label="Main navigation"><NavLink href="/#how">How it works</NavLink><NavLink href="/examples">Practice emails</NavLink><NavLink href="/learn">Teach your family</NavLink>{session?.user
-      ? <><form action={logOut}><button className="nav-link-button">Sign out</button></form><NavLink className="nav-cta" href="/install">Your setup</NavLink></>
-      : <><NavLink href="/login">Organizer sign in</NavLink><NavLink className="nav-cta" href="/docs/bot">Get started</NavLink></>}</nav></header>
+    <header><Link href="/" className="brand"><Image src="/brand/house-icon.svg" alt="" width={34} height={34} /> Family Drill</Link><nav aria-label="Main navigation"><NavLink href="/#how">How it works</NavLink><NavLink href="/examples">Practice emails</NavLink><NavLink href="/learn">Teach your family</NavLink><HeaderAccount><NavLink href="/login">Organizer sign in</NavLink><NavLink className="nav-cta" href="/docs/bot">Get started</NavLink></HeaderAccount></nav></header>
     <main>{children}</main>
     <footer><Link href="/" className="brand"><Image src="/brand/house-icon.svg" alt="" width={34} height={34} /> Family Drill</Link><p>Safe, surprise scam practice for your family.</p><nav aria-label="Footer navigation"><Link href="/docs/bot">Connect your assistant</Link><Link href="/learn">Teach your family</Link><Link href="/docs/safety">Safety</Link><Link href="/docs/privacy">Privacy</Link><Link href="/docs/contact">Contact</Link><a href="https://github.com/ajaysurie/family-drill">GitHub</a></nav><small>MIT licensed. Fictional practice only. No credentials collected.</small></footer>
     <Analytics />
