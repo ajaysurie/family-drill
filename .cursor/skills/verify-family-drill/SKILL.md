@@ -1,6 +1,6 @@
 ---
 name: verify-family-drill
-description: Verify Family Drill against a real local Next.js server, including its agreement, send, reveal, and deliberate-scoring flows.
+description: Verify Family Drill against a real local Next.js server, including its public pages, signed-in organizer pages, lesson reveal and confirm flows, and the agent API.
 ---
 
 # Verify Family Drill
@@ -20,11 +20,11 @@ Use this skill after changing Family Drill behavior, routes, copy, forms, or sty
 
 | Surface | Proof |
 | --- | --- |
-| `/` | Family Drill landing or marketing home loads |
-| `/household` | Active agreement and Maya, Leo, and Ruth are visible |
-| `/admin` | Seed counts render; sending a stub drill increases a member's sent count |
-| `/d/drill-leo` | Reveal is immediate; GET does not score; deliberate button POST does |
-| `/docs/start`, `/docs/safety`, `/docs/bot` | Doctor only when present; a 404 means “not present,” not failure |
+| `/`, `/docs/*`, `/examples`, `/learn` | Public pages load with product language (doctor) |
+| `/install`, `/household`, `/admin` | Signed out: redirect to `/login` (doctor). Signed in as the seeded organizer: Maya, Leo and Ruth are listed and Send drill works (drive) |
+| `/d/drill-leo` | No credential fields (doctor). A browser load records `drill.revealed`; the confirm button records `lure.engaged` (drive) |
+| `/llms.txt`, `/agent.md`, `/openapi.json`, `/api/bot/tools`, `/.well-known/*`, `/api/mcp` | Agent discovery files load; MCP without a code answers 401 with sign-in metadata (doctor) |
+| Agent API consent and abuse rules | `npm run test:e2e` against the running server (see README) |
 
 ## Run
 
@@ -36,7 +36,8 @@ npm test
 npm run build
 node .cursor/skills/verify-family-drill/helpers/launch.mjs
 node .cursor/skills/verify-family-drill/helpers/doctor.mjs
-node .cursor/skills/verify-family-drill/helpers/drive.mjs
+DATABASE_URL=<the server's local database> node .cursor/skills/verify-family-drill/helpers/drive.mjs
+BASE_URL=http://127.0.0.1:3000 DATABASE_URL=<same> npm run test:e2e
 node .cursor/skills/verify-family-drill/helpers/cleanup.mjs
 ```
 
@@ -45,8 +46,8 @@ node .cursor/skills/verify-family-drill/helpers/cleanup.mjs
 ## Launch, doctor, drive, cleanup
 
 1. **Launch** and wait for its HTTP readiness result. If the port is already occupied, stop that process or choose another port—never treat it as Family Drill.
-2. **Doctor** the required routes, product language, and the absence of credential fields on drill HTML. Optional docs are checked when present and skipped on 404.
-3. **Drive** the scenarios in `features/` with Playwright Chromium when it is already available. The driver records screenshots in `artifacts/`. If Playwright or Chromium is unavailable, it exits successfully with an explicit skip reason; the doctor remains the minimum real-server proof.
+2. **Doctor** the public routes, the signed-out redirects, the absence of credential fields on the lesson page, and the agent discovery files.
+3. **Drive** the scenarios in `features/` with Playwright Chromium when it is already available. It signs in as the seeded demo organizer by adding a short-lived session row through `DATABASE_URL`, removes it afterwards, and records screenshots in `artifacts/`. If Playwright, Chromium or `DATABASE_URL` is unavailable, it exits successfully with an explicit skip reason; the doctor remains the minimum real-server proof.
 4. **Cleanup** only the process recorded in this skill's ownership file. Inspect `.run/server.log` if a check fails.
 
 ## Hard nos

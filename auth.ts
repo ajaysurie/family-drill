@@ -7,7 +7,7 @@ import { sendAuthVerificationEmail } from "./lib/auth-email";
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   adapter: DrizzleAdapter(db, { usersTable: organizers, accountsTable: accounts, sessionsTable: sessions, verificationTokensTable: verificationTokens }),
-  pages: { signIn: "/login", verifyRequest: "/login/check-email" },
+  pages: { signIn: "/login", verifyRequest: "/login/check-email", error: "/login" },
   providers: [Nodemailer({
     server: process.env.EMAIL_SERVER ?? "smtp://localhost:1025",
     from: process.env.EMAIL_FROM_AUTH ?? process.env.EMAIL_FROM ?? "Family Drill <login@localhost>",

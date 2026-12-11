@@ -1,10 +1,13 @@
-const onboardingSteps = [
-  ["Install the bot", "Install the published Family Drill bot."],
-  ["Verify your email", "Open https://app.familydrill.com/login and verify your organizer email."],
-  ["Copy the install code", "After verification, you'll land on the page with your install code."],
-  ["Connect the bot", "Paste the install code into the bot chat."],
-  ["Add your family in the chat", "Tell the bot each relative's name and email address. There is no hosted website form for adding family members."],
-  ["Send and review", "The bot sends the drills. Return to the bot chat to review what happened."],
+import Link from "next/link";
+import type { ReactNode } from "react";
+
+const onboardingSteps: [string, ReactNode][] = [
+  ["Sign in with your email", <><Link href="/login">Enter your email</Link> and tap the link we send you. You&apos;ll land on your setup page.</>],
+  ["Connect your AI assistant", "Connect Family Drill to your assistant, sign in, and choose Allow. Your setup page shows the steps for each assistant."],
+  ["Choose who practices", "Tell your assistant each person's name and email. That's how you add family. It can send each one a friendly heads-up first."],
+  ["Drills arrive as a surprise", "Your assistant sends the drills. They look like real emails from invented companies, arrive days apart, and never come at night."],
+  ["A click opens a lesson", "The lesson points out the clues in that email."],
+  ["Celebrate the catches", "When someone spots one and tells you, your assistant records the win. Ask it how everyone is doing any time."],
 ];
 
 export function OnboardingSteps() {

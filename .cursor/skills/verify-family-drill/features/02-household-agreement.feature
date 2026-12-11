@@ -1,5 +1,5 @@
-Feature: Household agreement
-  Scenario: The seeded agreement is visible
+Feature: Household
+  Scenario: The seeded household is visible to its organizer
+    Given I am signed in as the seeded demo organizer
     When I open "/household"
-    Then the agreement is active
-    And I see Maya, Leo, and Ruth
+    Then I see Maya, Leo, and Ruth

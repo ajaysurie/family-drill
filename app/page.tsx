@@ -1,51 +1,99 @@
 import Image from "next/image";
 import Link from "next/link";
 import { BOT_INSTALL_URL } from "../lib/bot-install";
-import scenarios from "../lib/scenarios.json";
+import { brands } from "../lib/brands";
+import { heroPath, logoPath } from "../lib/email-assets";
+import scenarioData from "../lib/scenarios.json";
+import type { Scenario } from "../lib/types";
 import { OnboardingSteps } from "./onboarding-steps";
-import { auth } from "../auth";
 
-export default async function Home() {
-  const session = await auth();
+const scenarios = scenarioData as Scenario[];
+const featured = ["toll-unpaid", "parcel-redelivery", "photos-storage", "shared-document", "payment-failed", "virus-warning"].map((id) => scenarios.find((scenario) => scenario.id === id)!);
+const sample = scenarios.find((scenario) => scenario.id === "toll-unpaid")!;
+
+const faqs = [
+  ["Isn't this just phishing my own family?", "No. Everyone agrees to practice first, and your assistant can send each person a heads-up email. Every company in the emails is invented, and a click opens a short lesson."],
+  ["How is this different from a workplace phishing test?", "Workplace tests often bait people with something they really want, then send whoever clicks to mandatory training. Family Drill does the opposite. Everyone gets a heads-up first, every lure comes from an invented company, no drill ever promises a real reward from someone they know, and a click leads to a two-minute talk instead of a penalty."],
+  ["Will my relatives be upset?", "Nobody gets a score. The heads-up email and the lesson page both say that clicking is a normal part of practice. Anyone can stop practice emails themselves with one tap, from the heads-up email or any lesson page."],
+  ["What does my assistant need access to?", "It connects through your sign-in, and it can only use the built-in practice emails. It never sees anyone's passwords or inbox."],
+  ["Which assistants work?", "Claude, ChatGPT, Grok and Meta Muse. Your setup page shows the steps for each. Other assistants that can add a custom connector may work too."],
+  ["What if someone types a password on a practice page?", "It stays on their device. The practice sign-in fields have no names, so the browser never sends what anyone types to Family Drill."],
+  ["Can I run it myself?", "Yes. Family Drill is MIT licensed. Clone it, deploy it on your own domain, and connect your own email provider."],
+] as const;
+
+export default function Home() {
   return <>
-    {session?.user && <section className="bot-card"><div><span className="eyebrow">Organizer setup</span><h2>Finish connecting your bot.</h2><p>Your organizer email is verified. Get the install code to connect the bot.</p></div><Link className="button" href="/install">Get install code →</Link></section>}
     <section className="hero">
       <div className="hero-copy">
         <span className="eyebrow">Scam practice for families</span>
-        <h1>Send your family safe, surprise scam drills.</h1>
-        <p>Install the bot, then add relatives by telling the bot their names and email addresses in the bot chat. There is no hosted website form for adding family members.</p>
+        <h1>Teach your family to spot scams before a real one lands.</h1>
+        <p>Your AI assistant sends safe, surprise practice emails to the people you love. They look real, but every company is invented. One click opens a short lesson that shows what gave it away.</p>
         <div className="actions">
-          <a className="button" href={BOT_INSTALL_URL}>Install the Family Drill bot <span aria-hidden>→</span></a>
-          <Link className="button secondary" href="/d/drill-leo">Try a demo reveal</Link>
+          <Link className="button" href="/docs/bot">Get started <span aria-hidden>→</span></Link>
+          <Link className="button secondary" href="/examples">See the practice emails</Link>
         </div>
-        <p className="organizer-note"><strong>Only the organizer sets it up.</strong> Family members just receive occasional practice emails.</p>
+        <p className="works-with">Works with Claude, ChatGPT, Grok and Meta Muse</p>
       </div>
-      <div className="hero-art"><Image src="/brand/hero-coaching.jpg" alt="A family calmly practicing how to spot a suspicious message together" width={720} height={620} priority /></div>
+      <div className="hero-art"><Image src="/brand/family-check.jpg" alt="A grandmother squints at a message on her phone while her daughter points out what looks off" width={1600} height={876} priority /></div>
     </section>
 
-    <section>
-      <span className="eyebrow">The easy path</span><h2>Set everything up from the bot chat.</h2>
+    <section className="drill-demo">
+      <div><span className="eyebrow">What a drill looks like</span><h2>It looks real. A click opens a lesson.</h2><p>The email arrives from an invented company with a real-looking logo and layout. If someone clicks, they land on a short page that shows their email again with each clue numbered, then the {"4\u2011question"} check for next time.</p><Link className="text-link" href="/examples/toll-unpaid">See this email and its lesson →</Link></div>
+      <div className="drill-demo-art" aria-label="A practice email and the lesson that follows a click">
+        <div className="mock-email">
+          <div className="mock-from"><b>{sample.fromName}</b><span>{sample.subject}</span></div>
+          <img src={logoPath(sample.brandId)} alt={brands[sample.brandId].name} width={brands[sample.brandId].logo.width} height={brands[sample.brandId].logo.height} className="mock-logo" />
+          <img src={heroPath(sample.id)} alt="" width={600} height={225} />
+          <p>{sample.bodyParagraphs?.[1]}</p>
+          <span className="mock-button" style={{ background: brands[sample.brandId].primary }}>{sample.ctaLabel}</span>
+        </div>
+        <div className="mock-lesson">
+          <span className="eyebrow">After the click</span>
+          <strong>Phew, that one was practice.</strong>
+          <ol><li>The name said Crestway, the address didn&apos;t.</li><li>A small fee came with a big threat.</li><li>The link went somewhere else.</li></ol>
+        </div>
+      </div>
+    </section>
+
+    <section className="why">
+      <article><h3>Realistic</h3><p>Toll fines, parcel fees, locked accounts, and shared files. Each email copies a tactic scammers use now, with a logo and layout that look like a real company's.</p></article>
+      <article><h3>Safe</h3><p>Every company is invented. The emails have no attachments or tracking pixels, and Family Drill never collects passwords or card numbers. Practice sign-in pages never send what you type.</p></article>
+      <article><h3>Kind</h3><p>Nobody gets a score. A click leads to a two-minute talk, and spotting a drill counts as a win.</p></article>
+    </section>
+
+    <section id="how">
+      <span className="eyebrow">How it works</span><h2>Setup takes about five minutes. After that, your assistant sends the drills.</h2>
       <OnboardingSteps />
     </section>
 
     <section className="examples-section">
-      <span className="eyebrow">What your family sees</span><h2>Practice common scam tactics.</h2>
-      <p className="section-intro">Parcel trouble. A bank alert. Benefits paperwork. A tax refund. Every organization is fictional, and each message demonstrates a common pressure tactic.</p>
-      <div className="inbox-grid">{scenarios.slice(0, 6).map((scenario) => <article className="inbox-card" key={scenario.id}>
-        <div className="inbox-avatar" aria-hidden>{scenario.fromName.charAt(0)}</div><div><strong>{scenario.fromName}</strong><h3>{scenario.subject}</h3><p>{scenario.preview}</p></div>
-      </article>)}</div>
-      <p className="example-note">These are fictional organizations, not real brands. Email copy can mimic a request for personal information, but the link always opens an instant reveal and coaching. Family Drill never collects passwords, Social Security numbers, or card details.</p>
+      <span className="eyebrow">What your family sees</span><h2>Practice the scams going around right now.</h2>
+      <div className="example-grid compact">{featured.map((scenario) => <Link className="example-card" href={`/examples/${scenario.id}`} key={scenario.id}>
+        <img src={heroPath(scenario.id)} alt="" width={600} height={225} loading="lazy" />
+        <div><strong>{scenario.fromName}</strong><h3>{scenario.subject}</h3><p>{scenario.lesson[0]}</p></div>
+      </Link>)}</div>
+      <p className="example-note">The organizations are fictional, not real brands. An email may ask for personal information the way a scam would, but its link always opens a lesson. <Link href="/examples">See all practice emails →</Link></p>
+    </section>
+
+    <section className="teach-strip">
+      <div><span className="eyebrow">Teach your family</span><h2>Practice works best with a conversation.</h2><p>The teaching page has a printable {"4\u2011question"} check, the six tricks scammers use most, a family code word for voice-clone calls, and ways to bring it up with parents, grandparents, and kids without a lecture.</p><Link className="button" href="/learn">Teach your family →</Link></div>
+      <ol className="mini-check"><li>Was I expecting this?</li><li>Who really sent it?</li><li>Is it rushing me?</li><li>Can I check another way?</li></ol>
     </section>
 
     <section>
       <span className="eyebrow">Choose where it runs</span><h2>Hosted, or yours to run.</h2>
       <div className="run-grid">
-        <article className="run-card featured"><span className="tag">Simplest</span><h3>Hosted on app.familydrill.com</h3><p>Install the bot and use the Family Drill service. No app deployment or email-provider setup.</p><Link href="/docs/bot">Get bot install instructions <span aria-hidden>→</span></Link></article>
-        <article className="run-card"><span className="tag">MIT licensed</span><h3>Clone and self-host</h3><p>Run the app on your own domain and connect your own email service provider.</p><a href="https://github.com/ajaysurie/family-drill">Clone on GitHub <span aria-hidden>↗</span></a></article>
+        <article className="run-card featured"><span className="tag">Simplest</span><h3>Hosted for you</h3><p>Sign in at app.familydrill.com and connect your assistant. You don&apos;t run servers or set up email.</p><Link href="/docs/bot">Connect your assistant <span aria-hidden>→</span></Link></article>
+        <article className="run-card"><span className="tag">MIT licensed</span><h3>Clone and {"self\u2011host"}</h3><p>Run the app on your own domain and connect your own email service provider.</p><a href="https://github.com/ajaysurie/family-drill">Clone on GitHub <span aria-hidden>↗</span></a></article>
       </div>
     </section>
 
-    <section className="safety-strip"><div><span className="eyebrow">The safe part</span><h2>Every click opens coaching.</h2></div><p>The reveal explains the clues immediately. The bot reports sends and clicks so the organizer knows what to practice next. No real brand impersonation, forged senders, downloads, or credential collection. <Link href="/docs/safety">Read the safety rules →</Link></p></section>
-    <section className="bot-card"><div><span className="eyebrow">Start with the bot</span><h2>Ready to give your family a practice run?</h2><p>Install the bot, verify your organizer email, paste your install code, then add family names and emails in the bot chat, not on the website.</p></div><a className="button secondary" href={BOT_INSTALL_URL}>Install the Family Drill bot →</a></section>
+    <section className="faq">
+      <span className="eyebrow">Questions</span><h2>What people ask first.</h2>
+      {faqs.map(([question, answer]) => <details key={question}><summary>{question}</summary><p>{answer}</p></details>)}
+      <p><Link href="/docs/safety">Read the full safety rules →</Link></p>
+    </section>
+
+    <section className="bot-card"><div><span className="eyebrow">Start with your assistant</span><h2>Give your family a practice run this week.</h2><p>Sign in, connect your assistant, and tell it who&apos;s in your family.</p></div><div className="bot-card-actions"><Link className="button light" href="/docs/bot">Get started →</Link>{BOT_INSTALL_URL && <a className="button secondary" href={BOT_INSTALL_URL}>Open the Grok bot</a>}</div></section>
   </>;
 }
