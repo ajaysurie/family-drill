@@ -30,7 +30,7 @@ export function AssistantSetup({ appUrl, code }: { appUrl: string; code?: string
     </div>
     {active === "grok" && <div role="tabpanel" className="tab-panel">
       <ol className="setup-list">
-        <li><strong>Add the Family Drill bot.</strong> Open the <a href={BOT_INSTALL_URL}>Family Drill bot for Grok</a> and add it to your account.</li>
+        {BOT_INSTALL_URL && <li><strong>Add the Family Drill bot.</strong> Open the <a href={BOT_INSTALL_URL}>Family Drill bot for Grok</a> and add it to your account.</li>}
         <li><strong>Add the connector.</strong> We recommend this step. In Grok's connector settings, add a custom MCP server with the URL below and sign in when asked. The bot then calls Family Drill's tools directly instead of building its own web requests.{connector}</li>
         <li><strong>Start a chat with the bot.</strong> Paste the message below. The bot will save your code and walk you through adding your family.{message}</li>
       </ol>

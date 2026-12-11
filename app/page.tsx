@@ -98,6 +98,6 @@ export default async function Home() {
       <p><Link href="/docs/safety">Read the full safety rules →</Link></p>
     </section>
 
-    <section className="bot-card"><div><span className="eyebrow">Start with your assistant</span><h2>Give your family a practice run this week.</h2><p>Sign in, paste your install code into the bot chat, then add family names and emails in the chat, not on the website.</p></div><div className="bot-card-actions"><Link className="button light" href="/docs/bot">Get started →</Link><a className="button secondary" href={BOT_INSTALL_URL}>Open the Grok bot</a></div></section>
+    <section className="bot-card"><div><span className="eyebrow">Start with your assistant</span><h2>Give your family a practice run this week.</h2><p>Sign in, paste your install code into the bot chat, then add family names and emails in the chat, not on the website.</p></div><div className="bot-card-actions"><Link className="button light" href="/docs/bot">Get started →</Link>{BOT_INSTALL_URL && <a className="button secondary" href={BOT_INSTALL_URL}>Open the Grok bot</a>}</div></section>
   </>;
 }

@@ -12,7 +12,7 @@ export default function BotDocsPage() {
     <span className="eyebrow">Connect your assistant</span>
     <h1>Run Family Drill from one conversation.</h1>
     <p className="lede">Family Drill works with the AI assistant you already use. You sign in once, connect your assistant, and add relatives by telling the bot their names and email addresses in the bot chat. There is no hosted website form for adding family. Your family members do not need to set anything up.</p>
-    <p className="actions"><a className="button" href={HOSTED_LOGIN_URL}>Sign in to get your install code →</a><a className="button secondary" href={BOT_INSTALL_URL}>Open the Grok bot</a></p>
+    <p className="actions"><a className="button" href={HOSTED_LOGIN_URL}>Sign in to get your install code →</a>{BOT_INSTALL_URL && <a className="button secondary" href={BOT_INSTALL_URL}>Open the Grok bot</a>}</p>
 
     <h2>The easy path</h2>
     <OnboardingSteps />
