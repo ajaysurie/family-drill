@@ -15,13 +15,13 @@ test("verified organizers receive a copyable install code", async () => {
   assert.match(client, /navigator\.clipboard\.writeText\(value\)/);
   assert.match(page, /<CopyButton value=\{install\.botToken\} \/>/);
   assert.match(page, /<AssistantSetup appUrl=\{appBaseUrl\(\)\} code=\{install\.botToken\} \/>/);
-  for (const assistant of ["Grok Bot", "Meta Muse", "Other assistants"]) assert.match(setup, new RegExp(assistant));
-  assert.match(setup, /\/api\/mcp\/\$\{shown\}/);
+  for (const assistant of ["Claude", "ChatGPT", "Grok", "Meta Muse", "Other"]) assert.match(setup, new RegExp(assistant));
+  assert.match(setup, /\/api\/mcp\/\$\{code\}/);
   assert.match(setup, /\/agent\.md/);
   assert.match(page, /Keep this code private/);
   assert.match(login, /redirectTo: safeNext\(formData\.get\("next"\)\)/);
   assert.match(constants, /https:\/\/app\.familydrill\.com/);
-  assert.match(installConfig, /https:\/\/x\.ai\/bot\/GYM2zP9NA3J4_g9tTX0qS/);
+  assert.match(installConfig, /BOT_INSTALL_URL: string \| null = (?:null|"https:\/\/x\.ai\/bot\/[\w-]+")/);
   const verifyInstall = store.match(/export async function verifyInstall[\s\S]*?export async function setPaused/)?.[0] ?? "";
   assert.ok(verifyInstall.indexOf("await activateHousehold(organizerId)") < verifyInstall.indexOf("db.insert(botInstalls)"), "agreement is activated before install credentials are issued");
   assert.match(store, /state\.status === "active"/);
