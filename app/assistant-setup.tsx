@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { BOT_INSTALL_URL } from "../lib/bot-install";
 import { CopyBlock } from "./copy-button";
@@ -16,21 +17,25 @@ export const fallbackMessage = (appUrl: string, code: string) => `Help me set up
 // Family Drill speaks only Streamable HTTP, so the request names it rather than letting Muse guess.
 const museRequest = (connectorUrl: string) => `Create a Custom Connector named Family Drill for the remote MCP server ${connectorUrl}. Use Streamable HTTP with OAuth sign-in. Start the secure sign-in flow, and don't ask me for credentials in chat.`;
 
-// With a real code this renders ready-to-paste values; without one it shows placeholders for the docs.
+// With a code (the setup page) the fallback has the code ready to copy. Without one (the public docs) it asks the
+// reader to sign in, rather than offering a placeholder that would fail if pasted.
 export function AssistantSetup({ appUrl, code }: { appUrl: string; code?: string }) {
   const [active, setActive] = useState<Assistant>("claude");
-  const shown = code ?? "YOUR-INSTALL-CODE";
   const connectorUrl = `${appUrl}/api/mcp`;
-  const privateUrl = `${appUrl}/api/mcp/${shown}`;
   const url = <CopyBlock value={connectorUrl} label="Copy URL" compact />;
   const message = <CopyBlock value={setupMessage(appUrl)} label="Copy message" />;
-  const cantSignIn = (extra?: ReactNode) => <details className="fallback"><summary>Can&apos;t sign in?</summary>
+  const cantSignIn = (withMessage = false) => <details className="fallback"><summary>Can&apos;t sign in?</summary>
     <p className="fallback-warning">Connect with your install code instead. Anyone who has it can manage your family&apos;s drills, so keep it private.</p>
-    <p>If your assistant has a secure place for keys, such as a connector&apos;s Authorization header, save the code there as a Bearer token.</p>
-    <CopyBlock value={shown} label="Copy code" compact />
-    <p>If it only accepts a web address, use this private URL. It contains the code.</p>
-    <CopyBlock value={privateUrl} label="Copy URL" compact />
-    {extra}
+    {code ? <>
+      <p>If your assistant has a secure place for keys, such as a connector&apos;s Authorization header, save the code there as a Bearer token.</p>
+      <CopyBlock value={code} label="Copy code" compact />
+      <p>If it only accepts a web address, use this private URL. It contains the code.</p>
+      <CopyBlock value={`${appUrl}/api/mcp/${code}`} label="Copy URL" compact />
+      {withMessage && <>
+        <p>If your assistant can&apos;t add a connector at all, paste this message instead. It contains your install code, so only use it with an assistant you trust.</p>
+        <CopyBlock value={fallbackMessage(appUrl, code)} label="Copy message" />
+      </>}
+    </> : <p><Link className="text-link" href="/login">Sign in to see your install code →</Link></p>}
   </details>;
   const signIn = (assistant: string) => <li>When {assistant} asks, sign in to Family Drill with your email and choose <b>Allow</b>.{cantSignIn()}</li>;
   const paste = <li>Start a new chat and paste this message.{message}</li>;
@@ -65,10 +70,7 @@ export function AssistantSetup({ appUrl, code }: { appUrl: string; code?: string
     other: <>
       <ol className="setup-list">
         <li>Add Family Drill as a custom connector, which some apps call a remote MCP server, with this URL.{url}</li>
-        <li>When your assistant asks, sign in to Family Drill with your email and choose <b>Allow</b>.{cantSignIn(<>
-          <p>If your assistant can&apos;t add a connector at all, paste this message instead. It contains your install code, so only use it with an assistant you trust.</p>
-          <CopyBlock value={fallbackMessage(appUrl, shown)} label="Copy message" />
-        </>)}</li>
+        <li>When your assistant asks, sign in to Family Drill with your email and choose <b>Allow</b>.{cantSignIn(true)}</li>
         {paste}
       </ol>
       <p className="help">Building your own assistant? Read the <a href="/agent.md">assistant guide</a>, the <a href="/openapi.json">OpenAPI spec</a>, and the <a href="https://github.com/ajaysurie/family-drill/blob/main/docs/bot-api.md">API notes on GitHub</a>.</p>
