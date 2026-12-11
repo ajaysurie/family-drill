@@ -1,6 +1,5 @@
 import Image from "next/image";
 import Link from "next/link";
-import { auth } from "../auth";
 import { BOT_INSTALL_URL } from "../lib/bot-install";
 import { brands } from "../lib/brands";
 import { heroPath, logoPath } from "../lib/email-assets";
@@ -22,10 +21,8 @@ const faqs = [
   ["Can I run it myself?", "Yes. Family Drill is MIT licensed. Clone it, deploy it on your own domain, and connect your own email provider."],
 ] as const;
 
-export default async function Home() {
-  const session = await auth();
+export default function Home() {
   return <>
-    {session?.user && <section className="bot-card"><div><span className="eyebrow">Organizer setup</span><h2>Finish connecting your assistant.</h2><p>You&apos;re signed in. Your setup page walks you through each step.</p></div><Link className="button light" href="/install">Open your setup →</Link></section>}
     <section className="hero">
       <div className="hero-copy">
         <span className="eyebrow">Scam practice for families</span>
