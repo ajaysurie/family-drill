@@ -44,7 +44,7 @@ export function CluesList({ clues }: { clues: Clue[] }) {
 
 export function NextTime() {
   return <>
-    <section className="lesson-block"><h2>Next time, try the 4-question check</h2>
+    <section className="lesson-block"><h2>Next time, try the {"4\u2011question"} check</h2>
       <div className="check-grid">{scamChecks.map(([question, detail], index) => <article key={question}><span>{index + 1}</span><h3>{question}</h3><p>{detail}</p></article>)}</div>
     </section>
     <section className="lesson-block"><h2>If a real scam ever gets you</h2>

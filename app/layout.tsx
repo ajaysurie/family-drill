@@ -15,9 +15,9 @@ export const metadata: Metadata = {
   metadataBase: new URL(appBaseUrl()),
   title: "Family Drill | Practice the scam before the real one hits",
   description,
-  icons: { icon: "/brand/house-icon.svg" },
-  openGraph: { title: "Family Drill: practice the scam before the real one hits", description, siteName: "Family Drill", type: "website" },
-  twitter: { card: "summary_large_image", title: "Family Drill: practice the scam before the real one hits", description },
+  // No title or description here, so each page's own title and description fill its share card.
+  openGraph: { siteName: "Family Drill", type: "website" },
+  twitter: { card: "summary_large_image" },
 };
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

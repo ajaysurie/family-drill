@@ -41,7 +41,7 @@ export default async function Home() {
     </section>
 
     <section className="drill-demo">
-      <div><span className="eyebrow">What a drill looks like</span><h2>It looks real. A click opens a lesson.</h2><p>The email arrives from an invented company with a real-looking logo and layout. If someone clicks, they land on a short page that shows their email again with each clue numbered, then the 4-question check for next time.</p><Link className="text-link" href="/examples/toll-unpaid">See this email and its lesson →</Link></div>
+      <div><span className="eyebrow">What a drill looks like</span><h2>It looks real. A click opens a lesson.</h2><p>The email arrives from an invented company with a real-looking logo and layout. If someone clicks, they land on a short page that shows their email again with each clue numbered, then the {"4\u2011question"} check for next time.</p><Link className="text-link" href="/examples/toll-unpaid">See this email and its lesson →</Link></div>
       <div className="drill-demo-art" aria-label="A practice email and the lesson that follows a click">
         <div className="mock-email">
           <div className="mock-from"><b>{sample.fromName}</b><span>{sample.subject}</span></div>
@@ -79,7 +79,7 @@ export default async function Home() {
     </section>
 
     <section className="teach-strip">
-      <div><span className="eyebrow">Teach your family</span><h2>Practice works best with a conversation.</h2><p>The teaching page has a printable 4-question check, the six tricks scammers use most, a family code word for voice-clone calls, and ways to bring it up with parents, grandparents, and kids without a lecture.</p><Link className="button" href="/learn">Teach your family →</Link></div>
+      <div><span className="eyebrow">Teach your family</span><h2>Practice works best with a conversation.</h2><p>The teaching page has a printable {"4\u2011question"} check, the six tricks scammers use most, a family code word for voice-clone calls, and ways to bring it up with parents, grandparents, and kids without a lecture.</p><Link className="button" href="/learn">Teach your family →</Link></div>
       <ol className="mini-check"><li>Was I expecting this?</li><li>Who really sent it?</li><li>Is it rushing me?</li><li>Can I check another way?</li></ol>
     </section>
 
@@ -87,7 +87,7 @@ export default async function Home() {
       <span className="eyebrow">Choose where it runs</span><h2>Hosted, or yours to run.</h2>
       <div className="run-grid">
         <article className="run-card featured"><span className="tag">Simplest</span><h3>Hosted for you</h3><p>Sign in at app.familydrill.com and connect your assistant. You don&apos;t run servers or set up email.</p><Link href="/docs/bot">Connect your assistant <span aria-hidden>→</span></Link></article>
-        <article className="run-card"><span className="tag">MIT licensed</span><h3>Clone and self-host</h3><p>Run the app on your own domain and connect your own email service provider.</p><a href="https://github.com/ajaysurie/family-drill">Clone on GitHub <span aria-hidden>↗</span></a></article>
+        <article className="run-card"><span className="tag">MIT licensed</span><h3>Clone and {"self\u2011host"}</h3><p>Run the app on your own domain and connect your own email service provider.</p><a href="https://github.com/ajaysurie/family-drill">Clone on GitHub <span aria-hidden>↗</span></a></article>
       </div>
     </section>
 

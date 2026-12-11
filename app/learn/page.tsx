@@ -31,7 +31,7 @@ export default function LearnPage() {
     </div><Image src="/brand/family-check.jpg" alt="A grandmother squints at a message on her phone while her daughter points out what looks off" width={1600} height={876} /></div>
 
     <section className="fridge-card" aria-label="Printable scam check card">
-      <div className="fridge-head"><b>Before you click, ask:</b><span>Family Drill · the 4-question check</span></div>
+      <div className="fridge-head"><b>Before you click, ask:</b><span>Family Drill · the {"4\u2011question"} check</span></div>
       <ol>{scamChecks.map(([question, detail]) => <li key={question}><strong>{question}</strong> {detail}</li>)}</ol>
       <p className="fridge-foot">Not sure? Don&apos;t click. Call family first. Asking is always the right move.</p>
     </section>
