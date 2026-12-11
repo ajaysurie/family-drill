@@ -135,6 +135,12 @@ describe("consent", () => {
       await tool(home.code, "remove_member", { memberId: home.ids.Leo });
       const readd = await tool(home.code, "add_member", { name: "Leo", email: `leo.${home.slug}@example.test`, agreed: true });
       assert.equal(readd.body.error, "stopped_themselves");
+      const moved = await tool(home.code, "update_member", { memberId: home.ids.Maya, email: `leo.${home.slug}@example.test` });
+      assert.equal(moved.body.error, "stopped_themselves", "an email change can't point another member at someone who stopped");
+      // The REST drill route never hands the agent the relative's own link, which could undo their stop.
+      const rest = await fetch(`${BASE}/api/bot/drills`, { method: "POST", headers: { authorization: `Bearer ${home.code}`, "content-type": "application/json" }, body: JSON.stringify({ memberId: home.ids.Maya }) }).then((response) => response.json());
+      assert.match(rest.revealPath, /^\/examples\//);
+      assert.ok(!JSON.stringify(rest).includes(await tokenFor(rest.drillId)), "no drill token in the response");
     } finally { await chromium.close(); }
   });
 });

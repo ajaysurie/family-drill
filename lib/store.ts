@@ -107,26 +107,32 @@ export async function sendHeadsUp(organizerId: string, memberId: string): Promis
   }
 }
 
-export type UpdateMemberError = "member_not_found" | "member_exists" | "stopped_themselves" | "nothing_to_update";
+export type UpdateMemberError = "member_not_found" | "member_exists" | "stopped_themselves" | "add_limit" | "nothing_to_update";
 // Callers validate name and email first. Stopping by the organizer keeps history; a stop the relative
-// made themselves can only be undone by that relative (from their own lesson page).
+// made themselves can only be undone by that relative (from their own lesson page). A new email address
+// is a new recipient, so it passes the same stop and daily-add checks as addMember, under the same lock.
 export async function updateMember(organizerId: string, id: string, changes: { name?: string; email?: string; relationship?: string | null; receivingDrills?: boolean }): Promise<{ member: Member } | { error: UpdateMemberError }> {
-  await ensureSchema();
-  const all = await getMembers(organizerId), member = all.find((item) => item.id === id);
-  if (!member) return { error: "member_not_found" };
-  if (changes.receivingDrills === true && member.stoppedBy === "member") return { error: "stopped_themselves" };
-  const values: Partial<typeof members.$inferInsert> = {};
-  if (changes.name !== undefined) values.name = changes.name.trim();
-  if (changes.email !== undefined) {
-    const address = changes.email.trim().toLowerCase();
-    if (all.some((item) => item.id !== id && item.email === address)) return { error: "member_exists" };
-    values.email = address;
-  }
-  if (changes.relationship !== undefined) values.relationship = changes.relationship;
-  if (changes.receivingDrills !== undefined && changes.receivingDrills !== member.receivingDrills) Object.assign(values, changes.receivingDrills ? { optedOutAt: null, optedOutBy: null } : { optedOutAt: now(), optedOutBy: "organizer" });
-  if (!Object.keys(values).length) return changes.receivingDrills === undefined ? { error: "nothing_to_update" } : { member };
-  const [row] = await db.update(members).set(values).where(eq(members.id, id)).returning();
-  return { member: toMember(row) };
+  return withHouseholdLock(organizerId, async (q) => {
+    const householdId = await householdIdFor(organizerId, q);
+    const all = householdId ? await getMembers(organizerId, q) : [], member = all.find((item) => item.id === id);
+    if (!householdId || !member) return { error: "member_not_found" };
+    if (changes.receivingDrills === true && member.stoppedBy === "member") return { error: "stopped_themselves" };
+    const values: Partial<typeof members.$inferInsert> = {};
+    if (changes.name !== undefined) values.name = changes.name.trim();
+    const address = changes.email?.trim().toLowerCase();
+    if (address !== undefined && address !== member.email) {
+      if (all.some((item) => item.id !== id && item.email === address)) return { error: "member_exists" };
+      if (await stoppedThemselves(householdId, address, q)) return { error: "stopped_themselves" };
+      if (await countLog(householdId, "member.added", new Date(Date.now() - DAY), undefined, q) >= LIMITS.newMembersPerDay) return { error: "add_limit" };
+      Object.assign(values, { email: address, agreedAt: now() });
+    }
+    if (changes.relationship !== undefined) values.relationship = changes.relationship;
+    if (changes.receivingDrills !== undefined && changes.receivingDrills !== member.receivingDrills) Object.assign(values, changes.receivingDrills ? { optedOutAt: null, optedOutBy: null } : { optedOutAt: now(), optedOutBy: "organizer" });
+    if (!Object.keys(values).length) return changes.receivingDrills === undefined && changes.email === undefined ? { error: "nothing_to_update" } : { member };
+    const [row] = await q.update(members).set(values).where(eq(members.id, id)).returning();
+    if (values.email) await writeLog(householdId, "member.added", { memberId: id, email: address }, q);
+    return { member: toMember(row) };
+  });
 }
 
 export type CancelOutcome = { cancelled: string[]; notCancelled: { drillId: string; scheduledFor?: string; reason: string }[] };
@@ -257,6 +263,12 @@ export async function createBotDrill(organizerId: string, memberId?: string, sce
   const scheduled = Date.parse(result.scheduledFor ?? result.createdAt) > Date.now() + 60_000;
   try {
     if (providerMessageId) await db.update(attempts).set({ providerMessageId }).where(eq(attempts.id, result.id));
+    // A stop, pause or cancel_drill that landed while the provider call was in flight recorded the
+    // cancellation without a message id to cancel, so pull the email out of the provider's queue here.
+    if (providerMessageId && scheduled) {
+      const [cancelled] = await db.select({ id: drillEvents.id }).from(drillEvents).where(and(eq(drillEvents.attemptId, result.id), eq(drillEvents.type, "drill.cancelled")));
+      if (cancelled) await cancelAtProvider(providerMessageId);
+    }
     await addEvent(result, "drill.sent", `${scenario.fromName} drill "${scenario.subject}" ${scheduled ? `scheduled for ${result.scheduledFor}` : "sent"} to ${member.name}.`);
   } catch (error) {
     console.error(`[family-drill] drill ${result.id} was handed to the provider but its record could not be updated`, error);

@@ -55,6 +55,7 @@ test("sign-in returns only to same-site paths", async () => {
     assert.equal(safeNext(undefined), "/install");
     assert.equal(safeNext("https://evil.example/steal"), "/install");
     assert.equal(safeNext("//evil.example"), "/install");
+    assert.equal(safeNext("/.//evil.example"), "/install");
     for (const sneaky of ["/\\evil.example", "/\\/evil.example", "/\t/evil.example", "/%5Cevil.example", " /install", "/\nevil"]) {
       const target = safeNext(decodeURIComponent(sneaky));
       assert.equal(new URL(target, "https://app.example").origin, "https://app.example", `${JSON.stringify(sneaky)} stays on our site`);

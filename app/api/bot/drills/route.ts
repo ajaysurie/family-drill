@@ -1,6 +1,5 @@
 import { invalidJson, requireBotToken } from "../../../../lib/bot-auth";
 import { callBotTool, runBotTool } from "../../../../lib/bot-tools";
-import { findAttemptById } from "../../../../lib/store";
 
 export async function GET(request: Request) {
   const auth = await requireBotToken(request); if ("response" in auth) return auth.response;
@@ -8,7 +7,9 @@ export async function GET(request: Request) {
 }
 
 // The original bot contract: the body is optional, a sendAt without a zone means UTC (as it did before
-// zones were required), an Idempotency-Key header makes retries safe, and the response keeps revealPath.
+// zones were required), an Idempotency-Key header makes retries safe, and the response keeps revealPath. revealPath
+// points at the public preview, never the relative's own link, which would let the organizer's agent
+// record clicks or undo a stop the relative made themselves.
 export async function POST(request: Request) {
   const auth = await requireBotToken(request); if ("response" in auth) return auth.response;
   const raw = await request.text();
@@ -24,6 +25,6 @@ export async function POST(request: Request) {
   // The original contract answered an unknown member with 400; the tools API uses 404.
   if ((result as { error?: string }).error === "member_not_found") return Response.json(result, { status: 400 });
   if (status >= 300 || !drillId) return Response.json(result, { status });
-  const attempt = await findAttemptById(auth.bot.organizerId, drillId);
-  return Response.json({ ...(result as object), ...(attempt && { revealPath: `/d/${attempt.drillToken}` }) }, { status });
+  const scenarioId = (result as { scenarioId?: string }).scenarioId;
+  return Response.json({ ...(result as object), ...(scenarioId && { revealPath: `/examples/${scenarioId}` }) }, { status });
 }
