@@ -21,6 +21,8 @@ export async function POST(request: Request) {
   const key = request.headers.get("idempotency-key");
   const { status, body: result } = await callBotTool("send_drill", auth.bot.organizerId, { ...body, ...(key && body.idempotencyKey === undefined && { idempotencyKey: key }) });
   const drillId = (result as { drillId?: string }).drillId;
+  // The original contract answered an unknown member with 400; the tools API uses 404.
+  if ((result as { error?: string }).error === "member_not_found") return Response.json(result, { status: 400 });
   if (status >= 300 || !drillId) return Response.json(result, { status });
   const attempt = await findAttemptById(auth.bot.organizerId, drillId);
   return Response.json({ ...(result as object), ...(attempt && { revealPath: `/d/${attempt.drillToken}` }) }, { status });

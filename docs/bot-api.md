@@ -43,7 +43,7 @@ Authorization: Bearer <bot_token>
 X-Family-Drill-Token: <bot_token>
 ```
 
-The bearer header takes precedence when both are present. Missing, unknown, or inactive install tokens receive `401 { "error": "unauthorized", "hint": ... }` (before this version the body was `{ "error": "Unauthorized" }`). A body that isn't JSON receives `400 { "error": "invalid_json", "hint": ... }`. The bot token is an app credential, not an email-provider key; keep it out of templates, chat transcripts, and client-side code.
+The bearer header takes precedence when both are present. Missing, unknown, or inactive install tokens receive `401 { "error": "Unauthorized", "hint": ... }`. A body that isn't JSON receives `400 { "error": "Invalid JSON", "hint": ... }`. These two strings predate the snake_case codes and stay as they are for existing bots. The bot token is an app credential, not an email-provider key; keep it out of templates, chat transcripts, and client-side code.
 
 ## Endpoints
 
@@ -100,7 +100,7 @@ Quiet hours use the household's `timeZone` preference. A time before 08:00 or at
 A drill to a member whose `receivingDrills` is `false` fails with `403` and `member_opted_out`. A successful response has status `201` and contains `drillId`, `memberId`, `memberName`, `scenarioId`, `scenarioLabel`, `from`, `brand`, `previewUrl` (a public preview of the email for the organizer), `scheduledFor`, `scheduledForLocal` when the household has a time zone, and, on this route only, `revealPath`. Never open or share `revealPath`: it is the relative's own link. The errors are:
 
 - `400` for invalid input: `scenario_not_found`, `scenario_disabled`, `invalid_send_at`, `send_at_too_far`, `no_members`, or `no_enabled_categories`
-- `404` for `member_not_found`
+- `400` for `member_not_found` on this route (the tools API answers `404`)
 - `403` with `household_paused_or_inactive` for an inactive agreement or paused install (before this version the code was `install_inactive_or_paused`), or `member_opted_out`
 - `429` for `rate_limited` or `everyone_recently_drilled`
 - `502` for `delivery_failed`, which also records a `drill.failed` event
