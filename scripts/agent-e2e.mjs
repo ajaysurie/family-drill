@@ -19,9 +19,11 @@ after(() => sql.end());
 // ---------------------------------------------------------------- helpers
 async function household(tag, { members = ["Maya", "Leo"], timeZone = "America/Chicago" } = {}) {
   const slug = `e2e-${run}-${tag}`, organizerId = `organizer-${slug}`, householdId = `household-${slug}`, session = `session-${slug}-${randomUUID()}`;
-  await sql`insert into "Organizer" (id, name, email, "emailVerified") values (${organizerId}, 'Priya', ${`${slug}@example.test`}, now())`;
-  await sql`insert into "HouseholdAgreement" (id, "organizerId", "termsVersion", status, "activatedAt", "timeZone") values (${householdId}, ${organizerId}, '2026-09-01', 'active', now(), ${timeZone})`;
-  await sql`insert into "Session" ("sessionToken", "userId", expires) values (${session}, ${organizerId}, now() + interval '1 day')`;
+  // App-computed UTC times, like the app itself writes, so the database session's time zone doesn't matter.
+  const at = (offsetMs = 0) => new Date(Date.now() + offsetMs).toISOString();
+  await sql`insert into "Organizer" (id, name, email, "emailVerified") values (${organizerId}, 'Priya', ${`${slug}@example.test`}, ${at()}::timestamp)`;
+  await sql`insert into "HouseholdAgreement" (id, "organizerId", "termsVersion", status, "activatedAt", "timeZone") values (${householdId}, ${organizerId}, '2026-09-01', 'active', ${at()}::timestamp, ${timeZone})`;
+  await sql`insert into "Session" ("sessionToken", "userId", expires) values (${session}, ${organizerId}, ${at(86_400_000)}::timestamp)`;
   const cookie = `authjs.session-token=${session}`;
   const install = await fetch(`${BASE}/api/bot/install/start`, { method: "POST", headers: { cookie } }).then((response) => response.json());
   assert.ok(install.botToken, "the install route issued a code");
