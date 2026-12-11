@@ -26,6 +26,7 @@ test("verified organizers receive a copyable install code", async () => {
   assert.ok(verifyInstall.indexOf("await activateHousehold(organizerId)") < verifyInstall.indexOf("db.insert(botInstalls)"), "agreement is activated before install credentials are issued");
   assert.match(store, /state\.status === "active"/);
   assert.match(verifyInstall, /if \(existing\?\.active && !rotate\) return/, "revisiting the install page keeps the connected code");
+  assert.doesNotMatch(verifyInstall.match(/onConflictDoUpdate\(\{[^)]*\}\)/)?.[0] ?? "", /householdPaused/, "replacing the code never un-pauses the household");
   for (const forbidden of ["bot_token", "Bearer", "ESP"]) assert.doesNotMatch(page + client, new RegExp(forbidden, "i"));
 });
 
@@ -39,9 +40,9 @@ test("an active legacy install heals its draft agreement before a member write",
   const canOperate = store.match(/export async function canOperate[\s\S]*?\n\}/)?.[0] ?? "";
 
   assert.match(canOperate, /state\?\.active && !state\.paused && state\.status === "draft"/);
-  assert.ok(canOperate.indexOf("await activateHousehold(organizerId)") < canOperate.lastIndexOf("await getOperationState(organizerId)"), "draft agreement is activated before operation state is re-evaluated");
+  assert.ok(canOperate.indexOf("await activateHousehold(organizerId, q)") < canOperate.lastIndexOf("await getOperationState(organizerId, q)"), "draft agreement is activated before operation state is re-evaluated");
   assert.match(canOperate, /state\?\.active && !state\.paused && state\.status === "active"/);
-  assert.match(membersRoute, /runBotTool\("add_member"/);
+  assert.match(membersRoute, /runBotTool\("add_member", auth\.bot\.organizerId, \{ agreed: true, \.\.\.body \}\)/, "the original contract keeps working without the agreed flag");
   assert.ok(addMemberTool.indexOf("await canOperate(organizerId)") > 0 && addMemberTool.indexOf("await canOperate(organizerId)") < addMemberTool.indexOf("await addMember(organizerId"), "member creation uses the self-healing operation check");
 });
 
@@ -54,6 +55,12 @@ test("sign-in returns only to same-site paths", async () => {
     assert.equal(safeNext(undefined), "/install");
     assert.equal(safeNext("https://evil.example/steal"), "/install");
     assert.equal(safeNext("//evil.example"), "/install");
+    for (const sneaky of ["/\\evil.example", "/\\/evil.example", "/\t/evil.example", "/%5Cevil.example", " /install", "/\nevil"]) {
+      const target = safeNext(decodeURIComponent(sneaky));
+      assert.equal(new URL(target, "https://app.example").origin, "https://app.example", `${JSON.stringify(sneaky)} stays on our site`);
+      assert.doesNotMatch(target, /[\\\s]/);
+    }
+    assert.equal(safeNext("/oauth/authorize?a=1#x"), "/oauth/authorize?a=1#x");
   } finally {
     await lib.cleanup();
   }

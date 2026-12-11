@@ -5,7 +5,7 @@ import { headsUpEmail } from "./family-drill-email";
 import { Resend } from "resend";
 
 export type DrillMessage = { member: Member; scenario: Scenario; attempt: Attempt };
-export type HeadsUpMessage = { member: Member; organizer: string };
+export type HeadsUpMessage = { member: Member; organizer: string; stopUrl?: string };
 export interface MailAdapter { sendDrill(message: DrillMessage): Promise<string | undefined>; cancelDrill(messageId: string): Promise<void>; sendHeadsUp(message: HeadsUpMessage): Promise<void> }
 
 type ResendClient = { emails: Pick<Resend["emails"], "send" | "cancel"> };
@@ -33,9 +33,9 @@ export function createResendMailAdapter(client: ResendClient, from: string): Mai
       const { error } = await client.emails.cancel(messageId);
       if (error) throw new Error(`Resend failed to cancel drill email: ${error.message}`);
     },
-    async sendHeadsUp({ member, organizer }) {
-      const email = headsUpEmail(member.name, organizer);
-      await send({ from, to: member.email, subject: email.subject, text: email.text, html: email.html }, "heads-up");
+    async sendHeadsUp({ member, organizer, stopUrl }) {
+      const email = headsUpEmail(member.name, organizer, undefined, stopUrl);
+      await send({ from, to: member.email, subject: email.subject, text: email.text, html: email.html, ...(stopUrl && { headers: { "List-Unsubscribe": `<${stopUrl}>` } }) }, "heads-up");
     },
   };
 }
@@ -49,8 +49,8 @@ export const consoleMailAdapter: MailAdapter = {
   async cancelDrill(messageId) {
     console.log(`[mail:stub] cancelled ${messageId}`);
   },
-  async sendHeadsUp({ member, organizer }) {
-    const email = headsUpEmail(member.name, organizer);
+  async sendHeadsUp({ member, organizer, stopUrl }) {
+    const email = headsUpEmail(member.name, organizer, undefined, stopUrl);
     console.log(`[mail:stub]\nTo: ${member.email}\nSubject: ${email.subject}\n\n${email.text}`);
   },
 };

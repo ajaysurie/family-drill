@@ -41,11 +41,15 @@ test("future drills are handed to Resend's scheduler", async () => {
 
 test("heads-up email is honest, branded, and comes from Family Drill", async () => {
   const calls = [];
-  await createResendMailAdapter(fakeResend(calls), "Family Drill <drills@familydrill.com>").sendHeadsUp({ member, organizer: "Alex" });
+  await createResendMailAdapter(fakeResend(calls), "Family Drill <drills@familydrill.com>").sendHeadsUp({ member, organizer: "Alex", stopUrl: "https://app.example.test/stop/abc.def" });
   assert.equal(calls[0].from, "Family Drill <drills@familydrill.com>");
   assert.match(calls[0].subject, /Alex added you to Family Drill/);
   assert.match(calls[0].text, /made up/);
-  assert.match(calls[0].text, /Tell Alex/);
+  assert.match(calls[0].text, /tell Alex instead/);
+  assert.match(calls[0].text, /Alex will see that it was opened/, "the heads-up says what is noted about a click");
+  assert.match(calls[0].text, /Stop practice emails: https:\/\/app\.example\.test\/stop\/abc\.def/);
+  assert.match(calls[0].html, /href="https:\/\/app\.example\.test\/stop\/abc\.def"[^>]*>Stop practice emails</);
+  assert.equal(calls[0].headers["List-Unsubscribe"], "<https://app.example.test/stop/abc.def>");
   assert.match(calls[0].html, /email-assets\/logo\/family-drill\.png/);
   assert.match(calls[0].html, /src="http:\/\/localhost:3000\/brand\/family-check\.jpg"[^>]*alt="[^"]+"/);
 });

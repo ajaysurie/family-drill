@@ -44,7 +44,11 @@ The home page, `/docs/*`, `/examples`, `/learn`, and `/d/[token]` are public. Au
 
 ## Sending drills
 
-Drills skip quiet hours, 21:00 to 08:00 in the household's time zone. The assistant sets the time zone with `update_preferences`. A `sendAt` up to 72 hours ahead goes to Resend's scheduler. A surprise drill goes to the member with the fewest drills who has not had one in the last 12 hours. It uses a lure that member has not seen, from a different category than their last one.
+Drills skip quiet hours, 21:00 to 08:00 in the household's time zone. The setup page saves the organizer's browser time zone when none is set, and the assistant can change it with `update_preferences`. A household without a time zone gets drills at the requested time. A `sendAt` up to 72 hours ahead goes to Resend's scheduler, and every stop (pause, a member stopping themselves, removing a member) cancels it there. A surprise drill goes to the member with the fewest drills who has no drill landing within 12 hours. It uses a lure that member has not seen, from a different category than their last one.
+
+Household limits keep an install code from becoming a bulk mailer: 5 drills an hour, 12 members, 12 new members a day, and one heads-up email per address a month. They count from a household log that removing a member does not erase, and they are checked under a per-household database lock so parallel calls can't slip past them. A relative who stops practice emails themselves, from the heads-up email's link or a lesson page, stays stopped until they turn them back on.
+
+**Check your email provider's rules before sending real drills.** Some providers ban phishing simulations outright, even consented ones. Resend's acceptable use policy, as updated on 2026-12-09, says that includes "phishing simulations and security-awareness tests, even when the organization being tested has authorized them." Get written approval from your provider, or use one whose policy allows consented household practice, and consider sending organizer sign-in mail through a separate account so a drill-sending suspension can't lock organizers out.
 
 By default, sending a drill writes a `[mail:stub]` line and the drill URL to the development server console. For production delivery, set `MAIL_ADAPTER=resend`, set `RESEND_API_KEY`, and set `EMAIL_FROM` to a sender on a verified domain. The same key sends organizer sign-in links. Set `EMAIL_FROM_AUTH` to send sign-in mail from a different verified address. Without it, sign-in mail uses `EMAIL_FROM`. In production, sign-in fails with an error if `RESEND_API_KEY` is missing. In development, the server logs the link instead.
 
@@ -60,7 +64,7 @@ Every assistant reaches the same tool registry in `lib/bot-tools.ts` through one
 
 - `POST /api/mcp` is a stateless Streamable HTTP MCP server. Assistants such as Meta Muse, Claude, and ChatGPT connect with OAuth: they register at `/oauth/register` or use an HTTPS client metadata document URL as their `client_id`, the organizer signs in and chooses Allow at `/oauth/authorize`, and `/oauth/token` returns the install code as the access token. Other assistants send `Authorization: Bearer <install code>`, or use `POST /api/mcp/<install code>` if they can only store a URL. Discovery documents live at `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`.
 - `POST /api/bot/tools/<tool_name>` runs any tool with a JSON body. `GET /api/bot/tools` lists the tools with their JSON schemas, and `/openapi.json` describes them.
-- The original REST routes are in the [eggbot API contract](docs/bot-api.md).
+- The original REST routes are in the [bot API contract](docs/bot-api.md).
 
 `/agent.md` is the assistant guide. It covers the setup conversation, how often to send drills, coaching, and the safety rules. When you publish a Grok Bot template, paste the guide into the bot's skills and leave any install code out. Other assistants read it from the setup message. `/llms.txt` lists all of these for agents and crawlers.
 

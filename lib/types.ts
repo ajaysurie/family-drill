@@ -7,7 +7,8 @@ export type HouseholdAgreement = {
   timeZone?: string;
 };
 
-export type Member = { id: string; name: string; email: string; householdId: string; receivingDrills?: boolean };
+export type StoppedBy = "member" | "organizer";
+export type Member = { id: string; name: string; email: string; householdId: string; receivingDrills?: boolean; stoppedBy?: StoppedBy | null; relationship?: string | null };
 export type Attempt = { id: string; memberId: string; scenarioId: string; drillToken: string; createdAt: string; scheduledFor?: string; providerMessageId?: string | null };
 export type DrillEvent = {
   id: string;

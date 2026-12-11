@@ -19,3 +19,9 @@ CREATE TABLE IF NOT EXISTS "DrillEvent" ("id" text PRIMARY KEY, "attemptId" text
 CREATE TABLE IF NOT EXISTS "BotInstall" ("id" text PRIMARY KEY, "householdId" text NOT NULL UNIQUE REFERENCES "HouseholdAgreement"("id") ON DELETE CASCADE, "token" text NOT NULL UNIQUE, "active" integer NOT NULL DEFAULT 1, "householdPaused" integer NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS "OAuthClient" ("id" text PRIMARY KEY, "name" text NOT NULL, "redirectUris" text NOT NULL, "createdAt" timestamp NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS "OAuthCode" ("code" text PRIMARY KEY, "clientId" text NOT NULL REFERENCES "OAuthClient"("id") ON DELETE CASCADE, "organizerId" text NOT NULL REFERENCES "Organizer"("id") ON DELETE CASCADE, "redirectUri" text NOT NULL, "codeChallenge" text NOT NULL, "expiresAt" timestamp NOT NULL, "usedAt" timestamp);
+ALTER TABLE "Member" ADD COLUMN IF NOT EXISTS "optedOutBy" text;
+ALTER TABLE "Member" ADD COLUMN IF NOT EXISTS "relationship" text;
+ALTER TABLE "Attempt" ADD COLUMN IF NOT EXISTS "idempotencyKey" text;
+CREATE UNIQUE INDEX IF NOT EXISTS "Attempt_idempotencyKey_key" ON "Attempt" ("idempotencyKey") WHERE "idempotencyKey" IS NOT NULL;
+CREATE TABLE IF NOT EXISTS "HouseholdLog" ("id" text PRIMARY KEY, "householdId" text NOT NULL REFERENCES "HouseholdAgreement"("id") ON DELETE CASCADE, "kind" text NOT NULL, "memberId" text, "recipientHash" text, "createdAt" timestamp NOT NULL);
+CREATE INDEX IF NOT EXISTS "HouseholdLog_household_kind_createdAt" ON "HouseholdLog" ("householdId", "kind", "createdAt");

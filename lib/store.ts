@@ -1,102 +1,291 @@
-import { and, asc, count, desc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { and, asc, count, desc, eq, getTableColumns, gt, inArray, sql } from "drizzle-orm";
 import scenariosData from "./scenarios.json";
+import { brands } from "./brands";
 import { db, ensureSchema } from "./db";
 import { getMailAdapter } from "./mail";
-import { attempts, botInstalls, drillEvents, householdAgreements, members, organizers } from "./schema";
-import { MAX_MEMBERS, drillStatus, nextAllowedTime, pickMember, pickScenario, type DrillStatus, type PastDrill } from "./drill-planning";
-import type { Attempt, BotInstall, DrillEvent, HouseholdAgreement, Member, Scenario, ScenarioCategory } from "./types";
+import { attempts, botInstalls, drillEvents, householdAgreements, householdLog, members, organizers } from "./schema";
+import { stopUrlFor } from "./stop-link";
+import { MAX_MEMBERS, drillStatus, nextAllowedTime, pickMember, pickScenario, recentlyDrilled, type DrillStatus, type PastDrill } from "./drill-planning";
+import type { Attempt, BotInstall, DrillEvent, HouseholdAgreement, Member, Scenario, ScenarioCategory, StoppedBy } from "./types";
 
 export const scenarios = scenariosData as Scenario[];
+type Db = typeof db;
 const caps = ["members:read", "members:write", "drills:send", "events:read", "household:pause"];
+
+// Household-wide limits. A real family needs a few drills a month; these keep an abused install code
+// from turning Family Drill into a bulk mailer. They count from HouseholdLog, which removing a member
+// does not erase.
+export const LIMITS = { drillsPerHour: 5, newMembersPerDay: 12, headsUpPerDay: 12, headsUpRepeatDays: 30 } as const;
+const HOUR = 3_600_000, DAY = 24 * HOUR;
+
+// Timestamps are written by the app, never by the database's now(), so stored times are UTC no matter
+// what time zone the database session uses.
+const now = () => new Date();
+export const recipientHash = (email: string) => createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
+
 const agreement = (row: typeof householdAgreements.$inferSelect & { organizerName: string | null }): HouseholdAgreement => ({ id: row.id, organizerName: row.organizerName ?? "Organizer", termsVersion: row.termsVersion, status: row.status, activatedAt: row.activatedAt?.toISOString(), timeZone: row.timeZone ?? undefined });
-const attempt = (row: typeof attempts.$inferSelect): Attempt => ({ ...row, createdAt: row.createdAt.toISOString(), scheduledFor: row.scheduledFor?.toISOString() });
+const attempt = (row: typeof attempts.$inferSelect): Attempt => ({ id: row.id, memberId: row.memberId, scenarioId: row.scenarioId, drillToken: row.drillToken, createdAt: row.createdAt.toISOString(), scheduledFor: row.scheduledFor?.toISOString(), providerMessageId: row.providerMessageId });
 const publicInstall = (row: typeof botInstalls.$inferSelect & { organizerEmail?: string | null }): Omit<BotInstall, "token"> => ({ active: Boolean(row.active), organizerEmail: row.organizerEmail ?? null, caps, householdPaused: Boolean(row.householdPaused) });
+const stoppedBy = (row: { optedOutAt: Date | null; optedOutBy: string | null }): StoppedBy | null => row.optedOutAt ? (row.optedOutBy === "member" ? "member" : "organizer") : null;
+const toMember = (row: typeof members.$inferSelect): Member => ({ id: row.id, name: row.name, email: row.email, householdId: row.householdId, receivingDrills: !row.optedOutAt, stoppedBy: stoppedBy(row), relationship: row.relationship });
+
+type LogKind = "drill" | "heads-up" | "member.added" | "member.stopped" | "member.restarted";
+async function householdIdFor(organizerId: string, q: Db = db) { const [row] = await q.select({ id: householdAgreements.id }).from(householdAgreements).where(eq(householdAgreements.organizerId, organizerId)); return row?.id; }
+async function writeLog(householdId: string, kind: LogKind, values: { memberId?: string; email?: string }, q: Db = db) {
+  const [row] = await q.insert(householdLog).values({ householdId, kind, memberId: values.memberId ?? null, recipientHash: values.email ? recipientHash(values.email) : null, createdAt: now() }).returning({ id: householdLog.id });
+  return row.id;
+}
+async function countLog(householdId: string, kind: LogKind, since: Date, email?: string, q: Db = db) {
+  const [row] = await q.select({ total: count() }).from(householdLog).where(and(eq(householdLog.householdId, householdId), eq(householdLog.kind, kind), gt(householdLog.createdAt, since), email ? eq(householdLog.recipientHash, recipientHash(email)) : undefined));
+  return row?.total ?? 0;
+}
+// A relative who pressed "Stop" themselves stays stopped, even if they are removed and added again.
+async function stoppedThemselves(householdId: string, email: string, q: Db = db) {
+  const [latest] = await q.select({ kind: householdLog.kind }).from(householdLog).where(and(eq(householdLog.householdId, householdId), eq(householdLog.recipientHash, recipientHash(email)), inArray(householdLog.kind, ["member.stopped", "member.restarted"]))).orderBy(desc(householdLog.createdAt)).limit(1);
+  return latest?.kind === "member.stopped";
+}
+
+// Holds a per-household Postgres lock while fn runs and runs fn's queries on that locked connection,
+// so parallel calls (an MCP batch, an agent's parallel tool calls) see each other's writes.
+export async function withHouseholdLock<T>(organizerId: string, fn: (q: Db) => Promise<T>): Promise<T> {
+  await ensureSchema();
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`household:${organizerId}`}))`);
+    return fn(tx as unknown as Db);
+  });
+}
 
 export async function getHousehold(organizerId: string) { await ensureSchema(); const [row] = await db.select({ ...getTableColumns(householdAgreements), organizerName: organizers.name }).from(householdAgreements).innerJoin(organizers, eq(householdAgreements.organizerId, organizers.id)).where(eq(householdAgreements.organizerId, organizerId)); return row ? agreement(row) : undefined; }
-export async function activateHousehold(organizerId: string) { await ensureSchema(); await db.update(householdAgreements).set({ status: "active", activatedAt: sql`coalesce(${householdAgreements.activatedAt}, now())` }).where(eq(householdAgreements.organizerId, organizerId)); return getHousehold(organizerId); }
+export async function activateHousehold(organizerId: string, q: Db = db) { await ensureSchema(); await q.update(householdAgreements).set({ status: "active", activatedAt: sql`coalesce(${householdAgreements.activatedAt}, ${now().toISOString()}::timestamp)` }).where(eq(householdAgreements.organizerId, organizerId)); }
 export const allCategories: ScenarioCategory[] = ["delivery", "bank-payment", "subscriptions", "tech-support", "school-kids", "account-lockout"];
 export type DrillPreferences = { enabledCategories: ScenarioCategory[]; smsPreview: boolean; timeZone: string | null; organizerName: string | null };
-export async function getDrillPreferences(organizerId: string): Promise<DrillPreferences> { await ensureSchema(); const [row] = await db.select({ enabledCategories: householdAgreements.enabledCategories, smsPreview: householdAgreements.smsPreview, timeZone: householdAgreements.timeZone, organizerName: organizers.name }).from(householdAgreements).innerJoin(organizers, eq(householdAgreements.organizerId, organizers.id)).where(eq(householdAgreements.organizerId, organizerId)); return { enabledCategories: (row?.enabledCategories?.split(",").filter(Boolean) ?? allCategories) as ScenarioCategory[], smsPreview: Boolean(row?.smsPreview), timeZone: row?.timeZone ?? null, organizerName: row?.organizerName ?? null }; }
+export async function getDrillPreferences(organizerId: string, q: Db = db): Promise<DrillPreferences> { await ensureSchema(); const [row] = await q.select({ enabledCategories: householdAgreements.enabledCategories, smsPreview: householdAgreements.smsPreview, timeZone: householdAgreements.timeZone, organizerName: organizers.name }).from(householdAgreements).innerJoin(organizers, eq(householdAgreements.organizerId, organizers.id)).where(eq(householdAgreements.organizerId, organizerId)); return { enabledCategories: (row?.enabledCategories?.split(",").filter(Boolean) ?? allCategories) as ScenarioCategory[], smsPreview: Boolean(row?.smsPreview), timeZone: row?.timeZone ?? null, organizerName: row?.organizerName ?? null }; }
 export async function setDrillPreferences(organizerId: string, changes: Partial<Omit<DrillPreferences, "organizerName">> & { organizerName?: string }) { await ensureSchema(); const enabledCategories = changes.enabledCategories && allCategories.filter((category) => changes.enabledCategories!.includes(category)); const values = { ...(enabledCategories && { enabledCategories: enabledCategories.join(",") }), ...(changes.smsPreview !== undefined && { smsPreview: changes.smsPreview ? 1 : 0 }), ...(changes.timeZone !== undefined && { timeZone: changes.timeZone }) }; if (Object.keys(values).length) await db.update(householdAgreements).set(values).where(eq(householdAgreements.organizerId, organizerId)); if (changes.organizerName?.trim()) await db.update(organizers).set({ name: changes.organizerName.trim() }).where(eq(organizers.id, organizerId)); return getDrillPreferences(organizerId); }
-export async function getMembers(organizerId: string) { await ensureSchema(); return (await db.select({ id: members.id, name: members.name, email: members.email, householdId: members.householdId, optedOutAt: members.optedOutAt }).from(members).innerJoin(householdAgreements, and(eq(members.householdId, householdAgreements.id), eq(householdAgreements.organizerId, organizerId))).orderBy(members.name)).map(({ optedOutAt, ...member }) => ({ ...member, receivingDrills: !optedOutAt })); }
-export async function addMember(organizerId: string, name: string, email: string) { await ensureSchema(); const cleanName = name.trim(), cleanEmail = email.trim().toLowerCase(); if (!cleanName || !cleanEmail) return; const [household] = await db.select({ id: householdAgreements.id }).from(householdAgreements).where(eq(householdAgreements.organizerId, organizerId)); if (!household) return; const [{ total }] = await db.select({ total: count() }).from(members).where(eq(members.householdId, household.id)); if (total >= MAX_MEMBERS) return; const [created] = await db.insert(members).values({ name: cleanName, email: cleanEmail, householdId: household.id }).returning(); return created; }
-export async function sendHeadsUp(organizerId: string, memberId: string) { await ensureSchema(); const member = (await getMembers(organizerId)).find((item) => item.id === memberId); if (!member) return false; const [organizer] = await db.select({ name: organizers.name, email: organizers.email }).from(organizers).where(eq(organizers.id, organizerId)); await getMailAdapter().sendHeadsUp({ member, organizer: organizer?.name?.trim() || organizer?.email || "Your family organizer" }); return true; }
-export async function updateMember(organizerId: string, id: string, changes: { name?: string; email?: string; receivingDrills?: boolean }) { await ensureSchema(); const values = { ...(changes.name !== undefined && { name: changes.name.trim() }), ...(changes.email !== undefined && { email: changes.email.trim().toLowerCase() }), ...(changes.receivingDrills !== undefined && { optedOutAt: changes.receivingDrills ? null : new Date() }) }; if (("name" in values && !values.name) || ("email" in values && !values.email)) return; const [row] = await db.update(members).set(values).from(householdAgreements).where(and(eq(members.id, id), eq(members.householdId, householdAgreements.id), eq(householdAgreements.organizerId, organizerId))).returning(); return row; }
-export async function deleteMember(organizerId: string, id: string) { await ensureSchema(); const owned = (await getMembers(organizerId)).some((member) => member.id === id); if (!owned) return; const [row] = await db.delete(members).where(eq(members.id, id)).returning(); return row; }
+// The setup page saves the organizer's browser time zone if none is set, so quiet hours work from the start.
+export async function setDetectedTimeZone(organizerId: string, timeZone: string) { await ensureSchema(); await db.update(householdAgreements).set({ timeZone }).where(and(eq(householdAgreements.organizerId, organizerId), sql`${householdAgreements.timeZone} is null`)); }
+export async function getMembers(organizerId: string, q: Db = db): Promise<Member[]> { await ensureSchema(); return (await q.select(getTableColumns(members)).from(members).innerJoin(householdAgreements, and(eq(members.householdId, householdAgreements.id), eq(householdAgreements.organizerId, organizerId))).orderBy(members.name)).map(toMember); }
+
+export type AddMemberError = "household_not_found" | "member_exists" | "household_full" | "stopped_themselves" | "add_limit";
+// Callers validate name and email first (lib/validation.ts).
+export async function addMember(organizerId: string, name: string, email: string, relationship: string | null = null): Promise<{ member: Member } | { error: AddMemberError }> {
+  return withHouseholdLock(organizerId, async (q) => {
+    const householdId = await householdIdFor(organizerId, q);
+    if (!householdId) return { error: "household_not_found" };
+    const address = email.trim().toLowerCase(), existing = await getMembers(organizerId, q);
+    if (existing.some((member) => member.email === address)) return { error: "member_exists" };
+    if (existing.length >= MAX_MEMBERS) return { error: "household_full" };
+    if (await stoppedThemselves(householdId, address, q)) return { error: "stopped_themselves" };
+    if (await countLog(householdId, "member.added", new Date(Date.now() - DAY), undefined, q) >= LIMITS.newMembersPerDay) return { error: "add_limit" };
+    const [created] = await q.insert(members).values({ name: name.trim(), email: address, householdId, relationship }).returning();
+    await writeLog(householdId, "member.added", { memberId: created.id, email: address }, q);
+    return { member: toMember(created) };
+  });
+}
+
+export type HeadsUpResult = { sent: true } | { sent: false; reason: "member_not_found" | "already_sent" | "daily_limit" | "delivery_failed" };
+// One heads-up per address per month and a daily cap per household, so the heads-up can't be used to
+// mail strangers. The log row is claimed under the household lock before sending.
+export async function sendHeadsUp(organizerId: string, memberId: string): Promise<HeadsUpResult> {
+  const claim = await withHouseholdLock(organizerId, async (q): Promise<{ reason: "member_not_found" | "already_sent" | "daily_limit" } | { member: Member; logId: string }> => {
+    const householdId = await householdIdFor(organizerId, q), member = (await getMembers(organizerId, q)).find((item) => item.id === memberId);
+    if (!householdId || !member) return { reason: "member_not_found" };
+    if (await countLog(householdId, "heads-up", new Date(Date.now() - LIMITS.headsUpRepeatDays * DAY), member.email, q)) return { reason: "already_sent" };
+    if (await countLog(householdId, "heads-up", new Date(Date.now() - DAY), undefined, q) >= LIMITS.headsUpPerDay) return { reason: "daily_limit" };
+    return { member, logId: await writeLog(householdId, "heads-up", { memberId, email: member.email }, q) };
+  });
+  if ("reason" in claim) return { sent: false, reason: claim.reason };
+  const [organizer] = await db.select({ name: organizers.name, email: organizers.email }).from(organizers).where(eq(organizers.id, organizerId));
+  try {
+    await getMailAdapter().sendHeadsUp({ member: claim.member, organizer: organizer?.name?.trim() || organizer?.email || "Your family organizer", stopUrl: stopUrlFor(claim.member.id) });
+    return { sent: true };
+  } catch (error) {
+    console.error(`[family-drill] heads-up email to member ${memberId} failed`, error);
+    await db.delete(householdLog).where(eq(householdLog.id, claim.logId));
+    return { sent: false, reason: "delivery_failed" };
+  }
+}
+
+export type UpdateMemberError = "member_not_found" | "member_exists" | "stopped_themselves" | "nothing_to_update";
+// Callers validate name and email first. Stopping by the organizer keeps history; a stop the relative
+// made themselves can only be undone by that relative (from their own lesson page).
+export async function updateMember(organizerId: string, id: string, changes: { name?: string; email?: string; relationship?: string | null; receivingDrills?: boolean }): Promise<{ member: Member } | { error: UpdateMemberError }> {
+  await ensureSchema();
+  const all = await getMembers(organizerId), member = all.find((item) => item.id === id);
+  if (!member) return { error: "member_not_found" };
+  if (changes.receivingDrills === true && member.stoppedBy === "member") return { error: "stopped_themselves" };
+  const values: Partial<typeof members.$inferInsert> = {};
+  if (changes.name !== undefined) values.name = changes.name.trim();
+  if (changes.email !== undefined) {
+    const address = changes.email.trim().toLowerCase();
+    if (all.some((item) => item.id !== id && item.email === address)) return { error: "member_exists" };
+    values.email = address;
+  }
+  if (changes.relationship !== undefined) values.relationship = changes.relationship;
+  if (changes.receivingDrills !== undefined && changes.receivingDrills !== member.receivingDrills) Object.assign(values, changes.receivingDrills ? { optedOutAt: null, optedOutBy: null } : { optedOutAt: now(), optedOutBy: "organizer" });
+  if (!Object.keys(values).length) return changes.receivingDrills === undefined ? { error: "nothing_to_update" } : { member };
+  const [row] = await db.update(members).set(values).where(eq(members.id, id)).returning();
+  return { member: toMember(row) };
+}
+
+export type CancelOutcome = { cancelled: string[]; notCancelled: { drillId: string; scheduledFor?: string; reason: string }[] };
+// Removing someone first pulls their queued emails out of the provider's schedule, so nobody who was
+// removed still gets one (and lands on a dead link).
+export async function deleteMember(organizerId: string, id: string): Promise<({ removed: true } & CancelOutcome) | undefined> {
+  await ensureSchema();
+  if (!(await getMembers(organizerId)).some((member) => member.id === id)) return;
+  const outcome = await cancelScheduledDrills(organizerId, { memberId: id });
+  await db.delete(members).where(eq(members.id, id));
+  return { removed: true, ...outcome };
+}
 
 async function installForToken(token: string) { const [row] = await db.select({ install: botInstalls, organizerId: householdAgreements.organizerId, organizerEmail: organizers.email }).from(botInstalls).innerJoin(householdAgreements, eq(botInstalls.householdId, householdAgreements.id)).innerJoin(organizers, eq(householdAgreements.organizerId, organizers.id)).where(eq(botInstalls.token, token)); return row; }
 export async function authenticateBot(token: string | null) { await ensureSchema(); if (!token) return; const row = await installForToken(token); return row?.install.active ? { organizerId: row.organizerId, token } : undefined; }
 export async function getInstall(token: string) { await ensureSchema(); const row = await installForToken(token); return row ? publicInstall({ ...row.install, organizerEmail: row.organizerEmail }) : undefined; }
-export async function verifyInstall(organizerId: string, rotate = false) { await ensureSchema(); const household = await getHousehold(organizerId); if (!household) return; await activateHousehold(organizerId); const [existing] = await db.select().from(botInstalls).where(eq(botInstalls.householdId, household.id)); if (existing?.active && !rotate) return { ...publicInstall(existing), installId: existing.id, botToken: existing.token }; const token = crypto.randomUUID(); const [row] = await db.insert(botInstalls).values({ householdId: household.id, token, active: 1, householdPaused: 0 }).onConflictDoUpdate({ target: botInstalls.householdId, set: { token, active: 1, householdPaused: 0 } }).returning(); return { ...publicInstall(row), installId: row.id, botToken: token }; }
-export async function setPaused(organizerId: string, paused: boolean) { await ensureSchema(); const [row] = await db.update(botInstalls).set({ householdPaused: paused ? 1 : 0 }).from(householdAgreements).where(and(eq(botInstalls.householdId, householdAgreements.id), eq(householdAgreements.organizerId, organizerId))).returning(); return row ? publicInstall(row) : undefined; }
-async function getOperationState(organizerId: string) { const [row] = await db.select({ active: botInstalls.active, paused: botInstalls.householdPaused, status: householdAgreements.status }).from(botInstalls).innerJoin(householdAgreements, eq(botInstalls.householdId, householdAgreements.id)).where(eq(householdAgreements.organizerId, organizerId)); return row; }
-export async function isPaused(organizerId: string) { await ensureSchema(); return Boolean((await getOperationState(organizerId))?.paused); }
-export async function canOperate(organizerId: string) {
+// Replacing the code retires the old one but never changes whether the household is paused: a pause
+// someone asked for stays in place until the organizer resumes on purpose.
+export async function verifyInstall(organizerId: string, rotate = false) {
   await ensureSchema();
-  let state = await getOperationState(organizerId);
+  const household = await getHousehold(organizerId); if (!household) return;
+  await activateHousehold(organizerId);
+  const [existing] = await db.select().from(botInstalls).where(eq(botInstalls.householdId, household.id));
+  const [organizer] = await db.select({ email: organizers.email }).from(organizers).where(eq(organizers.id, organizerId));
+  if (existing?.active && !rotate) return { ...publicInstall({ ...existing, organizerEmail: organizer?.email }), installId: existing.id, botToken: existing.token };
+  const token = crypto.randomUUID();
+  const [row] = await db.insert(botInstalls).values({ householdId: household.id, token, active: 1, householdPaused: 0 }).onConflictDoUpdate({ target: botInstalls.householdId, set: { token, active: 1 } }).returning();
+  return { ...publicInstall({ ...row, organizerEmail: organizer?.email }), installId: row.id, botToken: token };
+}
+export async function setPaused(organizerId: string, paused: boolean) { await ensureSchema(); const [row] = await db.update(botInstalls).set({ householdPaused: paused ? 1 : 0 }).from(householdAgreements).where(and(eq(botInstalls.householdId, householdAgreements.id), eq(householdAgreements.organizerId, organizerId))).returning(); if (!row) return undefined; const [organizer] = await db.select({ email: organizers.email }).from(organizers).where(eq(organizers.id, organizerId)); return publicInstall({ ...row, organizerEmail: organizer?.email }); }
+// Pausing also pulls every queued email out of the provider's schedule; resume never brings them back.
+export async function pauseHousehold(organizerId: string) { const install = await setPaused(organizerId, true); return { install, ...await cancelScheduledDrills(organizerId, {}) }; }
+async function getOperationState(organizerId: string, q: Db = db) { const [row] = await q.select({ active: botInstalls.active, paused: botInstalls.householdPaused, status: householdAgreements.status }).from(botInstalls).innerJoin(householdAgreements, eq(botInstalls.householdId, householdAgreements.id)).where(eq(householdAgreements.organizerId, organizerId)); return row; }
+export async function isPaused(organizerId: string) { await ensureSchema(); return Boolean((await getOperationState(organizerId))?.paused); }
+export async function canOperate(organizerId: string, q: Db = db) {
+  await ensureSchema();
+  let state = await getOperationState(organizerId, q);
   if (state?.active && !state.paused && state.status === "draft") {
-    await activateHousehold(organizerId);
-    state = await getOperationState(organizerId);
+    await activateHousehold(organizerId, q);
+    state = await getOperationState(organizerId, q);
   }
   return Boolean(state?.active && !state.paused && state.status === "active");
 }
 
 export async function findAttempt(token: string) { await ensureSchema(); const [row] = await db.select().from(attempts).where(eq(attempts.drillToken, token)); return row ? attempt(row) : undefined; }
-export async function getRevealContext(token: string) { await ensureSchema(); const [row] = await db.select({ attempt: attempts, memberName: members.name, organizerName: organizers.name, organizerEmail: organizers.email }).from(attempts).innerJoin(members, eq(attempts.memberId, members.id)).innerJoin(householdAgreements, eq(members.householdId, householdAgreements.id)).innerJoin(organizers, eq(householdAgreements.organizerId, organizers.id)).where(eq(attempts.drillToken, token)); const scenario = row && scenarios.find((item) => item.id === row.attempt.scenarioId); return row && scenario ? { attempt: attempt(row.attempt), scenario, memberName: row.memberName, organizer: row.organizerName?.trim() || "your family organizer" } : undefined; }
+export async function getRevealContext(token: string) { await ensureSchema(); const [row] = await db.select({ attempt: attempts, memberName: members.name, organizerName: organizers.name }).from(attempts).innerJoin(members, eq(attempts.memberId, members.id)).innerJoin(householdAgreements, eq(members.householdId, householdAgreements.id)).innerJoin(organizers, eq(householdAgreements.organizerId, organizers.id)).where(eq(attempts.drillToken, token)); const scenario = row && scenarios.find((item) => item.id === row.attempt.scenarioId); return row && scenario ? { attempt: attempt(row.attempt), scenario, memberName: row.memberName, organizerName: row.organizerName?.trim() || null } : undefined; }
 export async function findAttemptById(organizerId: string, id: string) { await ensureSchema(); const [row] = await db.select({ attempt: attempts }).from(attempts).innerJoin(members, eq(attempts.memberId, members.id)).innerJoin(householdAgreements, and(eq(members.householdId, householdAgreements.id), eq(householdAgreements.organizerId, organizerId))).where(eq(attempts.id, id)); return row ? attempt(row.attempt) : undefined; }
-async function addEvent(found: Attempt, type: DrillEvent["type"], summary: string) { await db.insert(drillEvents).values({ attemptId: found.id, type, summary }).onConflictDoNothing(); }
+async function addEvent(found: Pick<Attempt, "id">, type: DrillEvent["type"], summary: string) { await db.insert(drillEvents).values({ attemptId: found.id, type, summary, occurredAt: now() }).onConflictDoNothing(); }
 export async function hasLureEngagement(attemptId: string) { await ensureSchema(); const [row] = await db.select({ total: count() }).from(drillEvents).where(and(eq(drillEvents.attemptId, attemptId), eq(drillEvents.type, "lure.engaged"))); return Boolean(row?.total); }
-async function drillHistory(organizerId: string): Promise<PastDrill[]> { return db.select({ memberId: attempts.memberId, scenarioId: attempts.scenarioId, createdAt: attempts.createdAt }).from(attempts).innerJoin(members, eq(attempts.memberId, members.id)).innerJoin(householdAgreements, and(eq(members.householdId, householdAgreements.id), eq(householdAgreements.organizerId, organizerId))); }
+
+// Drills that reached (or will reach) someone; failed and cancelled ones don't count toward spacing or fairness.
+async function drillHistory(organizerId: string, q: Db = db): Promise<PastDrill[]> {
+  const rows = await q.select({ id: attempts.id, memberId: attempts.memberId, scenarioId: attempts.scenarioId, createdAt: attempts.createdAt, scheduledFor: attempts.scheduledFor }).from(attempts).innerJoin(members, eq(attempts.memberId, members.id)).innerJoin(householdAgreements, and(eq(members.householdId, householdAgreements.id), eq(householdAgreements.organizerId, organizerId)));
+  const settled = rows.length ? await q.select({ attemptId: drillEvents.attemptId }).from(drillEvents).where(and(inArray(drillEvents.attemptId, rows.map((row) => row.id)), inArray(drillEvents.type, ["drill.failed", "drill.cancelled"]))) : [];
+  const skip = new Set(settled.map((row) => row.attemptId));
+  return rows.filter((row) => !skip.has(row.id)).map((row) => ({ memberId: row.memberId, scenarioId: row.scenarioId, createdAt: row.createdAt, deliverAt: row.scheduledFor ?? row.createdAt }));
+}
+
 export type DrillRequestError = "install_inactive_or_paused" | "rate_limited" | "member_not_found" | "member_opted_out" | "everyone_recently_drilled" | "no_members" | "no_enabled_categories" | "scenario_not_found" | "scenario_disabled" | "invalid_send_at" | "send_at_too_far" | "delivery_failed";
-export async function createBotDrill(organizerId: string, memberId?: string, scenarioId = "surprise", sendAt?: string): Promise<{ error: DrillRequestError } | { attempt: Attempt; member: Member; scenario: Scenario }> {
-  await ensureSchema();
-  if (!await canOperate(organizerId)) return { error: "install_inactive_or_paused" };
-  const history = await drillHistory(organizerId);
-  if (history.filter((drill) => drill.createdAt.valueOf() > Date.now() - 3_600_000).length >= 5) return { error: "rate_limited" };
-  const householdMembers = await getMembers(organizerId);
-  if (!householdMembers.length) return { error: "no_members" };
-  const due = householdMembers.filter((item) => item.receivingDrills && !history.some((drill) => drill.memberId === item.id && drill.createdAt.valueOf() > Date.now() - 12 * 3_600_000));
-  if (!memberId && !householdMembers.some((item) => item.receivingDrills)) return { error: "no_members" };
-  if (!memberId && !due.length) return { error: "everyone_recently_drilled" };
-  const member = memberId ? householdMembers.find((item) => item.id === memberId) : pickMember(due, history);
-  if (!member) return { error: "member_not_found" };
-  if (!member.receivingDrills) return { error: "member_opted_out" };
-  const { enabledCategories, timeZone } = await getDrillPreferences(organizerId);
-  const eligible = scenarios.filter((item) => enabledCategories.includes(item.category));
-  if (!eligible.length) return { error: "no_enabled_categories" };
-  const requested = scenarios.find((item) => item.id === scenarioId);
-  if (scenarioId !== "surprise" && !requested) return { error: "scenario_not_found" };
-  if (requested && !eligible.includes(requested)) return { error: "scenario_disabled" };
-  const scenario = requested ?? pickScenario(eligible, history, member.id);
-  const sendTime = nextAllowedTime(sendAt, timeZone ?? "UTC");
-  if ("error" in sendTime) return sendTime;
-  const [created] = await db.insert(attempts).values({ memberId: member.id, scenarioId: scenario.id, scheduledFor: sendTime.at }).returning();
-  const result = attempt(created);
+type PlannedDrill = { attempt: Attempt; member: Member; scenario: Scenario };
+// The checks and the insert run under the household lock, so parallel calls can't slip past the hourly
+// limit or all land on the same person. The email is sent after the lock is released. With an
+// idempotencyKey, a retry returns the first drill instead of sending another.
+export async function createBotDrill(organizerId: string, memberId?: string, scenarioId = "surprise", sendAt?: string, options: { idempotencyKey?: string } = {}): Promise<{ error: DrillRequestError } | (PlannedDrill & { replayed?: boolean })> {
+  const plan = await withHouseholdLock(organizerId, async (q): Promise<{ error: DrillRequestError } | { replay: PlannedDrill } | { planned: PlannedDrill }> => {
+    if (!await canOperate(organizerId, q)) return { error: "install_inactive_or_paused" };
+    const householdId = (await householdIdFor(organizerId, q))!;
+    const key = options.idempotencyKey ? `${householdId}:${options.idempotencyKey}` : null;
+    const householdMembers = await getMembers(organizerId, q);
+    if (key) {
+      const [existing] = await q.select().from(attempts).where(eq(attempts.idempotencyKey, key));
+      if (existing) {
+        const [failed] = await q.select({ id: drillEvents.id }).from(drillEvents).where(and(eq(drillEvents.attemptId, existing.id), eq(drillEvents.type, "drill.failed")));
+        const member = householdMembers.find((item) => item.id === existing.memberId), scenario = scenarios.find((item) => item.id === existing.scenarioId);
+        if (failed || !member || !scenario) return { error: "delivery_failed" };
+        return { replay: { attempt: attempt(existing), member, scenario } };
+      }
+    }
+    if (await countLog(householdId, "drill", new Date(Date.now() - HOUR), undefined, q) >= LIMITS.drillsPerHour) return { error: "rate_limited" };
+    if (!householdMembers.length) return { error: "no_members" };
+    const { enabledCategories, timeZone } = await getDrillPreferences(organizerId, q);
+    const sendTime = nextAllowedTime(sendAt, timeZone);
+    if ("error" in sendTime) return sendTime;
+    // Anything due within a minute is handed off at once, so it is recorded as sent now, not "scheduled".
+    const deliverAt = sendTime.at.valueOf() <= Date.now() + 60_000 ? now() : sendTime.at;
+    const history = await drillHistory(organizerId, q);
+    let member: Member | undefined;
+    if (memberId) {
+      member = householdMembers.find((item) => item.id === memberId);
+      if (!member) return { error: "member_not_found" };
+      if (!member.receivingDrills) return { error: "member_opted_out" };
+    } else {
+      const receiving = householdMembers.filter((item) => item.receivingDrills);
+      if (!receiving.length) return { error: "no_members" };
+      const due = receiving.filter((item) => !recentlyDrilled(item.id, history, deliverAt));
+      if (!due.length) return { error: "everyone_recently_drilled" };
+      member = pickMember(due, history);
+    }
+    const eligible = scenarios.filter((item) => enabledCategories.includes(item.category));
+    if (!eligible.length) return { error: "no_enabled_categories" };
+    const requested = scenarios.find((item) => item.id === scenarioId);
+    if (scenarioId !== "surprise" && !requested) return { error: "scenario_not_found" };
+    if (requested && !eligible.includes(requested)) return { error: "scenario_disabled" };
+    const scenario = requested ?? pickScenario(eligible, history, member.id);
+    const [created] = await q.insert(attempts).values({ memberId: member.id, scenarioId: scenario.id, scheduledFor: deliverAt, createdAt: now(), idempotencyKey: key }).returning();
+    await writeLog(householdId, "drill", { memberId: member.id, email: member.email }, q);
+    return { planned: { attempt: attempt(created), member, scenario } };
+  });
+  if ("error" in plan) return plan;
+  if ("replay" in plan) return { ...plan.replay, replayed: true };
+  const { attempt: result, member, scenario } = plan.planned;
+  let providerMessageId: string | undefined;
   try {
-    const providerMessageId = await getMailAdapter().sendDrill({ attempt: result, member, scenario });
-    if (providerMessageId) await db.update(attempts).set({ providerMessageId }).where(eq(attempts.id, result.id));
+    providerMessageId = await getMailAdapter().sendDrill({ attempt: result, member, scenario });
   } catch (error) {
     console.error(`[family-drill] delivery failed for drill ${result.id}`, error);
     await addEvent(result, "drill.failed", `The ${scenario.fromName} drill to ${member.name} could not be delivered.`);
     return { error: "delivery_failed" };
   }
-  const when = sendTime.at.valueOf() > Date.now() + 60_000 ? `scheduled for ${sendTime.at.toISOString()}` : "sent";
-  await addEvent(result, "drill.sent", `${scenario.fromName} drill "${scenario.subject}" ${when} to ${member.name}.`);
-  console.info(`[family-drill] drill ${result.id} ${when} for ${member.email}`);
-  return { attempt: result, member, scenario };
+  // The email is with the provider now. A bookkeeping failure below must not turn into "delivery failed",
+  // or a retry would send a second email.
+  const scheduled = Date.parse(result.scheduledFor ?? result.createdAt) > Date.now() + 60_000;
+  try {
+    if (providerMessageId) await db.update(attempts).set({ providerMessageId }).where(eq(attempts.id, result.id));
+    await addEvent(result, "drill.sent", `${scenario.fromName} drill "${scenario.subject}" ${scheduled ? `scheduled for ${result.scheduledFor}` : "sent"} to ${member.name}.`);
+  } catch (error) {
+    console.error(`[family-drill] drill ${result.id} was handed to the provider but its record could not be updated`, error);
+  }
+  console.info(`[family-drill] drill ${result.id} ${scheduled ? `scheduled for ${result.scheduledFor}` : "sent"} to member ${member.id}`);
+  return { attempt: { ...result, providerMessageId }, member, scenario };
 }
-export async function recordReveal(token: string) { await ensureSchema(); const found = await findAttempt(token); if (found) await addEvent(found, "drill.revealed", "The member clicked the drill link."); return found; }
-export async function recordLureOpened(token: string) { await ensureSchema(); const found = await findAttempt(token); if (found) await addEvent(found, "lure.engaged", "The member deliberately confirmed opening the practice lure."); return found; }
-export async function recordCredentialSubmit(token: string) { await ensureSchema(); const found = await findAttempt(token); if (found) { await addEvent(found, "lure.engaged", "The member opened the fictional portal."); await addEvent(found, "credentials.submitted", "The member submitted the portal form; no field values were received or stored."); } return found; }
-export async function getBotEvents(organizerId: string, since?: string) { await ensureSchema(); const rows = await db.select({ event: drillEvents, attempt: attempts, memberName: members.name }).from(drillEvents).innerJoin(attempts, eq(drillEvents.attemptId, attempts.id)).innerJoin(members, eq(attempts.memberId, members.id)).innerJoin(householdAgreements, and(eq(members.householdId, householdAgreements.id), eq(householdAgreements.organizerId, organizerId))).orderBy(asc(drillEvents.occurredAt)); const index = since ? rows.findIndex(({ event }) => event.id === since) : -1; const cutoff = since && index < 0 ? Date.parse(since) : NaN; return rows.filter(({ event }, eventIndex) => eventIndex > index && (Number.isNaN(cutoff) || event.occurredAt.valueOf() > cutoff)).map(({ event, attempt: found, memberName }) => ({ cursor: event.id, type: event.type, at: event.occurredAt.toISOString(), drillId: found.id, memberName, summary: event.summary })); }
-export type DrillSummary = DrillStatus & { drillId: string; memberId: string; memberName: string; scenarioId: string; scenarioLabel: string; fromName: string; category: ScenarioCategory; createdAt: string; scheduledFor?: string };
+export async function recordReveal(token: string) { await ensureSchema(); const found = await findAttempt(token); if (found) await addEvent(found, "drill.revealed", "The member opened the drill link."); return found; }
+export async function recordLureOpened(token: string) { await ensureSchema(); const found = await findAttempt(token); if (found) await addEvent(found, "lure.engaged", "The member confirmed they clicked the link in the email."); return found; }
+// typed is a yes/no flag the page sets when either field had text; the values themselves never leave the browser.
+export async function recordCredentialSubmit(token: string, typed: boolean) { await ensureSchema(); const found = await findAttempt(token); if (found) { await addEvent(found, "lure.engaged", "The member pressed Sign in on the practice page."); if (typed) await addEvent(found, "credentials.submitted", "The member typed into the practice sign-in page and pressed Sign in; nothing they typed was sent or stored."); } return found; }
+
+export type BotEvent = { cursor: string; type: string; at: string; drillId: string | null; memberName: string; summary: string };
+// Drill events plus a relative's own stop and restart, oldest first. since is a cursor or an ISO date.
+export async function getBotEvents(organizerId: string, since?: string): Promise<BotEvent[]> {
+  await ensureSchema();
+  const rows = await db.select({ event: drillEvents, attempt: attempts, memberName: members.name }).from(drillEvents).innerJoin(attempts, eq(drillEvents.attemptId, attempts.id)).innerJoin(members, eq(attempts.memberId, members.id)).innerJoin(householdAgreements, and(eq(members.householdId, householdAgreements.id), eq(householdAgreements.organizerId, organizerId))).orderBy(asc(drillEvents.occurredAt));
+  const householdId = await householdIdFor(organizerId);
+  const memberLog = householdId ? await db.select().from(householdLog).where(and(eq(householdLog.householdId, householdId), inArray(householdLog.kind, ["member.stopped", "member.restarted"]))) : [];
+  const names = new Map((await getMembers(organizerId)).map((member) => [member.id, member.name]));
+  const items = [
+    ...rows.map(({ event, attempt: found, memberName }) => ({ cursor: event.id, type: event.type, time: event.occurredAt, drillId: found.id, memberName, summary: event.summary })),
+    ...memberLog.map((row) => { const name = names.get(row.memberId ?? "") ?? "A former household member"; return { cursor: row.id, type: row.kind, time: row.createdAt, drillId: null, memberName: name, summary: row.kind === "member.stopped" ? `${name} stopped practice emails themselves.` : `${name} turned practice emails back on themselves.` }; }),
+  ].sort((a, b) => a.time.valueOf() - b.time.valueOf() || a.cursor.localeCompare(b.cursor));
+  const index = since ? items.findIndex((item) => item.cursor === since) : -1;
+  const cutoff = since && index < 0 ? Date.parse(since) : NaN;
+  return items.filter((item, itemIndex) => itemIndex > index && (Number.isNaN(cutoff) || item.time.valueOf() > cutoff)).map(({ time, ...item }) => ({ ...item, at: time.toISOString() }));
+}
+export type DrillSummary = DrillStatus & { drillId: string; memberId: string; memberName: string; scenarioId: string; scenarioLabel: string; fromName: string; brand: string; category: ScenarioCategory; createdAt: string; scheduledFor?: string };
 export async function listDrills(organizerId: string, memberId?: string): Promise<DrillSummary[]> {
   await ensureSchema();
   const rows = await db.select({ attempt: attempts, memberName: members.name }).from(attempts).innerJoin(members, eq(attempts.memberId, members.id)).innerJoin(householdAgreements, and(eq(members.householdId, householdAgreements.id), eq(householdAgreements.organizerId, organizerId))).where(memberId ? eq(attempts.memberId, memberId) : undefined).orderBy(desc(attempts.createdAt));
   const events = rows.length ? await db.select({ attemptId: drillEvents.attemptId, type: drillEvents.type }).from(drillEvents).where(inArray(drillEvents.attemptId, rows.map(({ attempt: row }) => row.id))) : [];
   return rows.map(({ attempt: row, memberName }) => {
     const scenario = scenarios.find((item) => item.id === row.scenarioId);
-    return { drillId: row.id, memberId: row.memberId, memberName, scenarioId: row.scenarioId, scenarioLabel: scenario?.subject ?? row.scenarioId, fromName: scenario?.fromName ?? "", category: scenario?.category ?? "delivery", createdAt: row.createdAt.toISOString(), scheduledFor: row.scheduledFor?.toISOString(), ...drillStatus(events.filter((event) => event.attemptId === row.id).map((event) => event.type), row.scheduledFor ?? undefined) };
+    return { drillId: row.id, memberId: row.memberId, memberName, scenarioId: row.scenarioId, scenarioLabel: scenario?.subject ?? row.scenarioId, fromName: scenario?.fromName ?? "", brand: scenario ? brands[scenario.brandId].name : "", category: scenario?.category ?? "delivery", createdAt: row.createdAt.toISOString(), scheduledFor: row.scheduledFor?.toISOString(), ...drillStatus(events.filter((event) => event.attemptId === row.id).map((event) => event.type), row.scheduledFor ?? undefined) };
   });
 }
 export async function getFamilyReport(organizerId: string) {
@@ -104,31 +293,61 @@ export async function getFamilyReport(organizerId: string) {
   return householdMembers.map((member) => {
     const mine = drills.filter((drill) => drill.memberId === member.id);
     const own = mine.filter((drill) => !["failed", "scheduled", "cancelled"].includes(drill.outcome));
-    const count = (test: (drill: DrillSummary) => boolean) => own.filter(test).length;
-    return { memberId: member.id, name: member.name, receivingDrills: member.receivingDrills, scheduled: mine.filter((drill) => drill.outcome === "scheduled").length, drillsSent: own.length, clicked: count((drill) => drill.clicked), enteredDetails: count((drill) => drill.enteredDetails), reported: count((drill) => drill.reported), lastDrill: own[0] ? { drillId: own[0].drillId, scenarioLabel: own[0].scenarioLabel, outcome: own[0].outcome, createdAt: own[0].createdAt } : null };
+    const total = (test: (drill: DrillSummary) => boolean) => own.filter(test).length;
+    return { memberId: member.id, name: member.name, relationship: member.relationship ?? null, receivingDrills: member.receivingDrills, stoppedBy: member.stoppedBy ?? null, scheduled: mine.filter((drill) => drill.outcome === "scheduled").length, drillsSent: own.length, clicked: total((drill) => drill.clicked), enteredDetails: total((drill) => drill.enteredDetails), reported: total((drill) => drill.reported), lastDrill: own[0] ? { drillId: own[0].drillId, scenarioLabel: own[0].scenarioLabel, outcome: own[0].outcome, createdAt: own[0].createdAt } : null };
   });
 }
-// Scheduled drills sit in the email provider's queue until their send time, so stopping
-// someone has to pull those out too.
-export async function cancelScheduledDrills(organizerId: string, scope: { memberId?: string; drillId?: string }) {
-  const pending = (await listDrills(organizerId, scope.memberId)).filter((drill) => drill.outcome === "scheduled" && (!scope.drillId || drill.drillId === scope.drillId));
-  const cancelled: string[] = [];
-  for (const drill of pending) {
-    const [row] = await db.select().from(attempts).where(eq(attempts.id, drill.drillId));
-    if (row.providerMessageId) await getMailAdapter().cancelDrill(row.providerMessageId);
-    await addEvent(attempt(row), "drill.cancelled", `The scheduled ${drill.fromName} drill to ${drill.memberName} was cancelled.`);
-    cancelled.push(drill.drillId);
+
+async function cancelAtProvider(messageId: string) {
+  const adapter = getMailAdapter();
+  try {
+    await adapter.cancelDrill(messageId);
+  } catch {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await adapter.cancelDrill(messageId);
   }
-  return cancelled;
 }
-// The recipient's own way out: the lesson page link stops their drills without going through the organizer.
-export async function optOutByDrillToken(token: string) {
+// Scheduled drills sit in the email provider's queue until their send time, so every stop has to pull
+// them out too. One failure never stops the rest, and whatever couldn't be cancelled is reported.
+export async function cancelScheduledDrills(organizerId: string, scope: { memberId?: string; drillId?: string }): Promise<CancelOutcome> {
+  const pending = (await listDrills(organizerId, scope.memberId)).filter((drill) => drill.outcome === "scheduled" && (!scope.drillId || drill.drillId === scope.drillId));
+  const outcome: CancelOutcome = { cancelled: [], notCancelled: [] };
+  for (const drill of pending) {
+    try {
+      const [row] = await db.select({ providerMessageId: attempts.providerMessageId }).from(attempts).where(eq(attempts.id, drill.drillId));
+      if (row?.providerMessageId) await cancelAtProvider(row.providerMessageId);
+      await addEvent({ id: drill.drillId }, "drill.cancelled", `The scheduled ${drill.fromName} drill to ${drill.memberName} was cancelled.`);
+      outcome.cancelled.push(drill.drillId);
+    } catch (error) {
+      console.error(`[family-drill] could not cancel scheduled drill ${drill.drillId}`, error);
+      outcome.notCancelled.push({ drillId: drill.drillId, scheduledFor: drill.scheduledFor, reason: "The email provider didn't confirm the cancellation, so this practice email may still arrive." });
+    }
+  }
+  return outcome;
+}
+
+// The relative's own way out, from a lesson page or the heads-up email. It is recorded as their own
+// decision, so the organizer's assistant can't switch it back on.
+async function stopThemselves(row: { memberId: string; email: string; householdId: string; organizerId: string; optedOutAt: Date | null; optedOutBy: string | null }) {
+  if (!row.optedOutAt || row.optedOutBy !== "member") {
+    await db.update(members).set({ optedOutAt: now(), optedOutBy: "member" }).where(eq(members.id, row.memberId));
+    await writeLog(row.householdId, "member.stopped", { memberId: row.memberId, email: row.email });
+  }
+  try { await cancelScheduledDrills(row.organizerId, { memberId: row.memberId }); } catch (error) { console.error(`[family-drill] stop for member ${row.memberId} saved, cancelling queued drills failed`, error); }
+}
+const memberByToken = (token: string) => db.select({ memberId: members.id, email: members.email, householdId: members.householdId, organizerId: householdAgreements.organizerId, optedOutAt: members.optedOutAt, optedOutBy: members.optedOutBy }).from(attempts).innerJoin(members, eq(attempts.memberId, members.id)).innerJoin(householdAgreements, eq(members.householdId, householdAgreements.id)).where(eq(attempts.drillToken, token));
+const memberById = (memberId: string) => db.select({ memberId: members.id, name: members.name, email: members.email, householdId: members.householdId, organizerId: householdAgreements.organizerId, organizerName: organizers.name, optedOutAt: members.optedOutAt, optedOutBy: members.optedOutBy }).from(members).innerJoin(householdAgreements, eq(members.householdId, householdAgreements.id)).innerJoin(organizers, eq(householdAgreements.organizerId, organizers.id)).where(eq(members.id, memberId));
+export async function optOutByDrillToken(token: string) { await ensureSchema(); const [row] = await memberByToken(token); if (!row) return false; await stopThemselves(row); return true; }
+export async function stopStateByDrillToken(token: string): Promise<StoppedBy | null> { await ensureSchema(); const [row] = await memberByToken(token); return row ? stoppedBy(row) : null; }
+// Only a stop the relative made themselves can be undone here, by the same relative.
+export async function restartByDrillToken(token: string) {
   await ensureSchema();
-  const [row] = await db.select({ memberId: members.id, optedOutAt: members.optedOutAt, organizerId: householdAgreements.organizerId }).from(attempts).innerJoin(members, eq(attempts.memberId, members.id)).innerJoin(householdAgreements, eq(members.householdId, householdAgreements.id)).where(eq(attempts.drillToken, token));
-  if (!row) return false;
-  if (!row.optedOutAt) await db.update(members).set({ optedOutAt: new Date() }).where(eq(members.id, row.memberId));
-  await cancelScheduledDrills(row.organizerId, { memberId: row.memberId });
+  const [row] = await memberByToken(token);
+  if (!row || row.optedOutBy !== "member") return false;
+  await db.update(members).set({ optedOutAt: null, optedOutBy: null }).where(eq(members.id, row.memberId));
+  await writeLog(row.householdId, "member.restarted", { memberId: row.memberId, email: row.email });
   return true;
 }
-export async function isOptedOutByDrillToken(token: string) { await ensureSchema(); const [row] = await db.select({ optedOutAt: members.optedOutAt }).from(attempts).innerJoin(members, eq(attempts.memberId, members.id)).where(eq(attempts.drillToken, token)); return Boolean(row?.optedOutAt); }
+export async function getStopContext(memberId: string) { await ensureSchema(); const [row] = await memberById(memberId); return row ? { name: row.name, organizerName: row.organizerName?.trim() || null, stoppedBy: stoppedBy(row) } : undefined; }
+export async function optOutByMemberId(memberId: string) { await ensureSchema(); const [row] = await memberById(memberId); if (!row) return false; await stopThemselves(row); return true; }
 export async function recordReport(organizerId: string, drillId: string) { const found = await findAttemptById(organizerId, drillId); if (found) await addEvent(found, "drill.reported", "The member spotted the drill and reported it to the organizer."); return found; }
