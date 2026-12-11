@@ -12,6 +12,7 @@ export function CopyButton({ value, label = "Copy" }: { value: string; label?: s
   return <button type="button" className="copy-button" onClick={copy}>{copied ? "Copied" : label}</button>;
 }
 
-export function CopyBlock({ value, label }: { value: string; label?: string }) {
-  return <div className="copy-block"><pre>{value}</pre><CopyButton value={value} label={label} /></div>;
+// compact puts a short value, such as a URL, on one row with its button.
+export function CopyBlock({ value, label, compact }: { value: string; label?: string; compact?: boolean }) {
+  return <div className={compact ? "copy-block compact" : "copy-block"}><pre>{value}</pre><CopyButton value={value} label={label} /></div>;
 }

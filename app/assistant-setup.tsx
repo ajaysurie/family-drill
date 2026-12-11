@@ -21,15 +21,15 @@ export function AssistantSetup({ appUrl, code }: { appUrl: string; code?: string
   const shown = code ?? "YOUR-INSTALL-CODE";
   const connectorUrl = `${appUrl}/api/mcp`;
   const privateUrl = `${appUrl}/api/mcp/${shown}`;
-  const url = <CopyBlock value={connectorUrl} label="Copy URL" />;
+  const url = <CopyBlock value={connectorUrl} label="Copy URL" compact />;
   const message = <CopyBlock value={setupMessage(appUrl)} label="Copy message" />;
   const cantSignIn = (extra?: ReactNode) => <details className="fallback"><summary>Can&apos;t sign in?</summary>
-    <p>Use your install code instead. If your assistant has a secure place for keys, such as a connector&apos;s Authorization header, save the code there as a Bearer token.</p>
-    <CopyBlock value={shown} label="Copy code" />
-    <p>If it only accepts a web address, connect with this private URL instead.</p>
-    <CopyBlock value={privateUrl} label="Copy private URL" />
+    <p className="fallback-warning">Connect with your install code instead. Anyone who has it can manage your family&apos;s drills, so keep it private.</p>
+    <p>If your assistant has a secure place for keys, such as a connector&apos;s Authorization header, save the code there as a Bearer token.</p>
+    <CopyBlock value={shown} label="Copy code" compact />
+    <p>If it only accepts a web address, use this private URL. It contains the code.</p>
+    <CopyBlock value={privateUrl} label="Copy URL" compact />
     {extra}
-    <p className="fallback-warning"><strong>Keep these private.</strong> Anyone with your install code or this URL can manage your family&apos;s drills.</p>
   </details>;
   const signIn = (assistant: string) => <li>When {assistant} asks, sign in to Family Drill with your email and choose <b>Allow</b>.{cantSignIn()}</li>;
   const paste = <li>Start a new chat and paste this message.{message}</li>;
