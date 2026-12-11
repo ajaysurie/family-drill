@@ -5,7 +5,7 @@ export function GET() {
   const url = appBaseUrl();
   return new Response(`# Family Drill
 
-> Safe, surprise scam-practice emails for families, run from an AI assistant. Every sender is fictional, Family Drill never asks for passwords or card numbers, and a click opens a short lesson.
+> Safe, surprise scam-practice emails for families, run from an AI assistant. Every sender is fictional, Family Drill never collects passwords or card numbers, and a click opens a short lesson.
 
 - [Assistant guide](${url}/agent.md): how an AI assistant connects over MCP or HTTPS, sets up a household, and coaches the family.
 - [OpenAPI spec](${url}/openapi.json): the same tools as plain HTTPS endpoints.

@@ -31,6 +31,6 @@ export default function BotDocsPage() {
     </ul>
 
     <h2>Safety</h2>
-    <p>Every drill uses a fictional organization, never a real brand or sender identity. A click opens a lesson that never asks for or keeps credentials, financial details, or other secrets. Your assistant follows the same <Link href="/docs/safety">safety rules</Link>.</p>
+    <p>Every drill uses a fictional organization, never a real brand or sender identity, and Family Drill never collects passwords, card numbers, or other secrets. A practice sign-in page never sends what someone types. Your assistant follows the same <Link href="/docs/safety">safety rules</Link>.</p>
   </>;
 }

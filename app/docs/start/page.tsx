@@ -11,5 +11,5 @@ export default function StartDocsPage() { return <>
     <section><b>02 · Self-host</b><h2>Run it on your domain</h2><p>Clone the MIT-licensed app, deploy it on your own domain, and connect your own email service. Your assistant then connects to your copy instead. The README on GitHub has the steps.</p><a className="text-link" href="https://github.com/ajaysurie/family-drill">Clone the repository ↗</a></section>
   </div>
   <div className="callout"><strong>Tell your family first.</strong> Practice works best when everyone knows it might happen, just not when. Your assistant can send each person a friendly heads-up email that also teaches the {"4\u2011question"} scam check.</div>
-  <h2>What happens after a click?</h2><p>The practice link opens a short lesson that points out the clues in that email. It never asks for or collects a password, Social Security number, card number, or other secret. <Link href="/examples">Preview every practice email →</Link></p>
+  <h2>What happens after a click?</h2><p>The practice link opens a short lesson that points out the clues in that email. Some links open a practice sign-in page first, but what someone types there never leaves their device. Family Drill never collects passwords, Social Security numbers, card numbers, or other secrets. <Link href="/examples">Preview every practice email →</Link></p>
   </>; }

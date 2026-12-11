@@ -17,7 +17,7 @@ const faqs = [
   ["Will my relatives be upset?", "Nobody gets a score. The heads-up email and the lesson page both say that clicking is a normal part of practice. Anyone can stop practice emails themselves with one tap, from the heads-up email or any lesson page."],
   ["What does my assistant need access to?", "It connects through your sign-in, and it can only use the built-in practice emails. It never sees anyone's passwords or inbox."],
   ["Which assistants work?", "Claude, ChatGPT, Grok and Meta Muse, through their connector settings. Most other assistants that can add a connector work too."],
-  ["What if someone types a password on a practice page?", "Nothing leaves their device. The practice sign-in fields have no names, so the browser never sends what they type. Family Drill records only that someone pressed the button."],
+  ["What if someone types a password on a practice page?", "It stays on their device. The practice sign-in fields have no names, so the browser never sends what anyone types to Family Drill."],
   ["Can I run it myself?", "Yes. Family Drill is MIT licensed. Clone it, deploy it on your own domain, and connect your own email provider."],
 ] as const;
 
@@ -57,7 +57,7 @@ export default function Home() {
 
     <section className="why">
       <article><h3>Realistic</h3><p>Toll fines, parcel fees, locked accounts, and shared files. Each email copies a tactic scammers use now, with a logo and layout that look like a real company's.</p></article>
-      <article><h3>Safe</h3><p>Every company is invented. The emails have no attachments or tracking pixels, and Family Drill never asks for passwords or card numbers. Practice sign-in pages never send what you type.</p></article>
+      <article><h3>Safe</h3><p>Every company is invented. The emails have no attachments or tracking pixels, and Family Drill never collects passwords or card numbers. Practice sign-in pages never send what you type.</p></article>
       <article><h3>Kind</h3><p>Nobody gets a score. A click leads to a two-minute talk, and spotting a drill counts as a win.</p></article>
     </section>
 

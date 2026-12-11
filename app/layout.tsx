@@ -16,7 +16,7 @@ const displayFont = Manrope({ subsets: ["latin"] });
 // Only each font's own name: symbols the fonts lack, such as arrows, keep coming from the system font, not an Arial stand-in.
 const fontVariables = { "--font-body": bodyFont.style.fontFamily.split(",")[0], "--font-display": displayFont.style.fontFamily.split(",")[0] } as React.CSSProperties;
 
-const description = "Your AI assistant sends your family safe, surprise scam-practice emails. Every company is invented, Family Drill never asks for passwords or card numbers, and a click opens a short lesson.";
+const description = "Your AI assistant sends your family safe, surprise scam-practice emails. Every company is invented, Family Drill never collects passwords or card numbers, and a click opens a short lesson.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(appBaseUrl()),
