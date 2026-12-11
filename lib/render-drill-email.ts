@@ -29,15 +29,15 @@ export function renderDrillEmail(s: Scenario, member: Member, url: string, asset
   const greeting = paragraph(`Hello ${member.name},`);
   const copy = paragraphs.map(paragraph).join("");
   const preheader = escapeHtml(s.preheader ?? s.preview) + "&nbsp;&zwnj;".repeat(60);
-  const logo = `<img src="${assetBase}${logoPath(s.brandId)}" width="${b.logo.width}" height="${b.logo.height}" alt="${escapeHtml(b.name)}" style="display:block;border:0;font-size:20px;font-weight:800;color:${b.primary}">`;
+  const logo = `<img src="${assetBase}${logoPath(s.brandId)}" width="${b.logo.width}" height="${b.logo.height}" alt="${escapeHtml(b.name)}" style="display:block;max-width:100%;height:auto;border:0;font-size:20px;font-weight:800;color:${b.primary}">`;
   const hero = `<img data-layout-hero="${s.layoutId}" src="${assetBase}${heroPath(s.id)}" width="${HERO_SIZE.width}" height="${HERO_SIZE.height}" alt="${escapeHtml(`${s.heroTitle}. ${s.heroCaption}`)}" style="display:block;width:100%;max-width:${HERO_SIZE.width}px;height:auto;border:0;font-size:18px;font-weight:700;color:#ffffff">`;
-  const meta = s.reference ? `<td align="right" style="font-size:12px;line-height:1.4;color:${MUTED}">${escapeHtml(s.reference.label)}<br><strong style="color:#111827">${escapeHtml(s.reference.value)}</strong></td>` : "";
+  const meta = s.reference ? `<td align="right" style="padding-left:12px;font-size:12px;line-height:1.4;color:${MUTED}">${escapeHtml(s.reference.label)}<br><strong style="color:#111827">${escapeHtml(s.reference.value)}</strong></td>` : "";
   const footerLink = (label: string) => `<a href="${escapeHtml(url)}" style="color:${MUTED};text-decoration:underline">${label}</a>`;
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${escapeHtml(s.subject)}</title></head>`
     + `<body style="margin:0;padding:0;background:#f3f4f6;font-family:${FONT};color:#1f2937"><div style="display:none;max-height:0;overflow:hidden;opacity:0">${preheader}</div>`
     + `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#f3f4f6"><tr><td align="center" style="padding:28px 12px">`
     + `<table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:600px;background:#ffffff;border:1px solid ${RULE};border-radius:12px;overflow:hidden;font-family:${FONT}">`
-    + `<tr><td style="padding:20px 32px;border-top:4px solid ${b.primary}"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><td>${logo}</td>${meta}</tr></table></td></tr>`
+    + `<tr><td style="padding:20px 32px;border-top:4px solid ${b.primary}"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><td${meta ? ' width="60%"' : ""}>${logo}</td>${meta}</tr></table></td></tr>`
     + `<tr><td bgcolor="${b.primary}">${hero}</td></tr>`
     + `<tr>${layoutBody(s, url, greeting, copy)}</tr>`
     + `<tr><td style="padding:22px 40px 28px;background:#f9fafb;border-top:1px solid ${RULE};font-size:12px;line-height:1.6;color:${MUTED}">`

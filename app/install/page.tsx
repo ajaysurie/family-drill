@@ -22,16 +22,16 @@ export default async function InstallPage({ searchParams }: { searchParams: Prom
     <TimeZoneCapture needed={!preferences.timeZone} />
     <span className="eyebrow">Signed in as {session.user.email}</span>
     <h1>Connect your assistant.</h1>
-    <p className="lede">Your install code links your AI assistant to your family&apos;s practice program. Follow the steps for the assistant you use.</p>
+    <p className="lede">Follow the steps for the assistant you use. Most assistants connect when you sign in, so you only need the install code if yours can&apos;t.</p>
     <p className="help">Connecting turns on your household agreement: everyone you add has agreed to occasional practice emails, every company in them is made up, and anyone can stop them with one tap. <Link href="/docs/safety">Read the rules</Link></p>
-    {replaced && <p className="notice" role="status">We made a new code. The old one no longer works, so update your assistant. Paused drills stay paused.</p>}
-    <div className="install-code"><span>Install code</span><code>{install.botToken}</code><CopyButton value={install.botToken} /></div>
-    <p className="help">Keep this code private. Anyone with it can manage your family&apos;s drills. It stays the same until you replace it.</p>
+    {replaced && <p className="notice" role="status">We made a new code. The old one no longer works, so update any assistant that used it. Paused drills stay paused.</p>}
     <AssistantSetup appUrl={appBaseUrl()} code={install.botToken} />
     <div className="install-footer">
       <p>Next, your assistant will ask for your name, your time zone, and who to add. Relatives never need an account.</p>
       <p><Link href="/learn">How to talk to your family about scams →</Link></p>
       <p className="help">You can also see your family and drills on the web: <Link href="/household">Household</Link> · <Link href="/admin">Drill report</Link></p>
+      <div className="install-code"><span>Install code</span><code>{install.botToken}</code><CopyButton value={install.botToken} /></div>
+      <p className="help">Keep this code private. Anyone with it can manage your family&apos;s drills.</p>
       <form action={replaceInstallCode}><SubmitButton className="secondary" pendingLabel="Replacing...">Replace code</SubmitButton><small className="help">Use this if you shared the code by mistake. It disconnects every assistant using the old code.</small></form>
     </div>
   </section>;
