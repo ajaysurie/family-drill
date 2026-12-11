@@ -13,7 +13,8 @@ export const setupMessage = (appUrl: string) => `Help me set up Family Drill, a 
 // Only for an assistant that can't add a connector at all. It carries the install code, so it stays behind "Can't sign in?".
 export const fallbackMessage = (appUrl: string, code: string) => `Help me set up Family Drill, a safe scam-practice program for my family. Read the guide at ${appUrl}/agent.md. My install code is ${code}. Keep it in your secure credential storage, don't repeat it back to me, and send it as a Bearer token when you call the Family Drill tools. Then check my setup status and walk me through it one question at a time.`;
 
-const museRequest = (connectorUrl: string) => `Create a Custom Connector named Family Drill for the remote MCP server ${connectorUrl} using OAuth sign-in. Start the secure sign-in flow, and don't ask me for credentials in chat.`;
+// Family Drill speaks only Streamable HTTP, so the request names it rather than letting Muse guess.
+const museRequest = (connectorUrl: string) => `Create a Custom Connector named Family Drill for the remote MCP server ${connectorUrl}. Use Streamable HTTP with OAuth sign-in. Start the secure sign-in flow, and don't ask me for credentials in chat.`;
 
 // With a real code this renders ready-to-paste values; without one it shows placeholders for the docs.
 export function AssistantSetup({ appUrl, code }: { appUrl: string; code?: string }) {
@@ -43,7 +44,8 @@ export function AssistantSetup({ appUrl, code }: { appUrl: string; code?: string
     </ol>,
     chatgpt: <ol className="setup-list">
       <li>On chatgpt.com in a web browser, open <b>Plugins</b>, select the plus button, and add a custom server.</li>
-      <li>Name it Family Drill, paste this URL, choose OAuth sign-in, then create and install the plugin.{url}</li>
+      <li>Name it Family Drill, paste this URL, and choose OAuth sign-in.{url}</li>
+      <li>ChatGPT shows the same warning for every custom server. Choose <b>I understand and want to continue</b>, then <b>Create as a plugin</b>, and install it.</li>
       {signIn("ChatGPT")}
       <li>In a new chat, type @, pick Family Drill, and paste this message.{message}</li>
     </ol>,
