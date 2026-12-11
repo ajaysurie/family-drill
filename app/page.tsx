@@ -16,7 +16,7 @@ const faqs = [
   ["How is this different from a workplace phishing test?", "Workplace tests often bait people with something they really want, then send whoever clicks to mandatory training. Family Drill does the opposite. Everyone gets a heads-up first, every lure comes from an invented company, no drill ever promises a real reward from someone they know, and a click leads to a two-minute talk instead of a penalty."],
   ["Will my relatives be upset?", "Nobody gets a score. The heads-up email and the lesson page both say that clicking is a normal part of practice. Anyone can stop practice emails themselves with one tap, from the heads-up email or any lesson page."],
   ["What does my assistant need access to?", "It connects through your sign-in, and it can only use the built-in practice emails. It never sees anyone's passwords or inbox."],
-  ["Which assistants work?", "Claude, ChatGPT, Grok and Meta Muse, through their connector settings. Most other assistants that can add a connector work too."],
+  ["Which assistants work?", "Claude, ChatGPT, Grok and Meta Muse. Your setup page shows the steps for each. Other assistants that can add a custom connector may work too."],
   ["What if someone types a password on a practice page?", "It stays on their device. The practice sign-in fields have no names, so the browser never sends what anyone types to Family Drill."],
   ["Can I run it myself?", "Yes. Family Drill is MIT licensed. Clone it, deploy it on your own domain, and connect your own email provider."],
 ] as const;
