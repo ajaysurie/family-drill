@@ -79,6 +79,7 @@ export function AssistantSetup({ appUrl, code }: { appUrl: string; code?: string
     <div className="tabs" role="tablist" aria-label="Choose your assistant">
       {tabs.map(([id, label]) => <button key={id} id={`assistant-tab-${id}`} type="button" role="tab" aria-selected={active === id} aria-controls="assistant-panel" className={active === id ? "tab active" : "tab"} onClick={() => setActive(id)}>{label}</button>)}
     </div>
-    <div role="tabpanel" id="assistant-panel" aria-labelledby={`assistant-tab-${active}`} className="tab-panel">{panels[active]}</div>
+    {/* Keyed by tab, so a "Copied" label or an open "Can't sign in?" never carries over to another tab. */}
+    <div role="tabpanel" key={active} id="assistant-panel" aria-labelledby={`assistant-tab-${active}`} className="tab-panel">{panels[active]}</div>
   </div>;
 }
