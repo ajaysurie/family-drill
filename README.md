@@ -71,8 +71,10 @@ Every assistant reaches the same tool registry in `lib/bot-tools.ts` through one
 To check a live connection without changing anything, run:
 
 ```bash
-npm run smoke:bot -- https://app.familydrill.com <install-code>
+FAMILY_DRILL_CODE=<install-code> npm run --silent smoke:bot -- https://app.familydrill.com
 ```
+
+Passing the code in the environment keeps it out of npm's command echo and your shell history.
 
 ## Privacy model
 
@@ -101,6 +103,8 @@ Every lure identity is fictional: SwiftBox, Riverline Bank, Streamly, SoftShield
 npm test
 npm run build
 ```
+
+`npm run test:e2e` checks the agent API's consent and abuse rules against a running server. It seeds its own households, so point it only at a local or test database: start the app with `MAIL_ADAPTER=console`, then run `BASE_URL=http://127.0.0.1:3000 DATABASE_URL=<same database> npm run test:e2e`. The one browser check runs when Playwright is installed and is skipped otherwise.
 
 The tests reject real brand names, practice wording inside a lure, missing clues, and forms or scripts in a rendered email. Keep every scenario fictional and educational.
 

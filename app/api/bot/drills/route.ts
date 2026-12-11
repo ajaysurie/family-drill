@@ -1,4 +1,4 @@
-import { requireBotToken } from "../../../../lib/bot-auth";
+import { invalidJson, requireBotToken } from "../../../../lib/bot-auth";
 import { callBotTool, runBotTool } from "../../../../lib/bot-tools";
 import { findAttemptById } from "../../../../lib/store";
 
@@ -14,7 +14,7 @@ export async function POST(request: Request) {
   const raw = await request.text();
   let body: Record<string, unknown> = {};
   if (raw.trim()) {
-    try { body = JSON.parse(raw); } catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }); }
+    try { body = JSON.parse(raw); } catch { return invalidJson(); }
     if (!body || typeof body !== "object" || Array.isArray(body)) return Response.json({ error: "invalid_request", hint: "The body must be a JSON object." }, { status: 400 });
   }
   if (typeof body.sendAt === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(body.sendAt.trim())) body = { ...body, sendAt: `${body.sendAt.trim()}Z` };

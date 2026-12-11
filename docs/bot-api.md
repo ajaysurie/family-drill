@@ -43,7 +43,7 @@ Authorization: Bearer <bot_token>
 X-Family-Drill-Token: <bot_token>
 ```
 
-The bearer header takes precedence when both are present. Missing, unknown, or inactive install tokens receive `401 { "error": "Unauthorized" }`. The bot token is an app credential, not an email-provider key; keep it out of templates, chat transcripts, and client-side code.
+The bearer header takes precedence when both are present. Missing, unknown, or inactive install tokens receive `401 { "error": "unauthorized", "hint": ... }` (before this version the body was `{ "error": "Unauthorized" }`). A body that isn't JSON receives `400 { "error": "invalid_json", "hint": ... }`. The bot token is an app credential, not an email-provider key; keep it out of templates, chat transcripts, and client-side code.
 
 ## Endpoints
 
@@ -93,14 +93,15 @@ Queues a drill using an optional JSON body:
 }
 ```
 
-All three fields are optional strings, and the body itself is optional. Send an `Idempotency-Key` header (or an `idempotencyKey` field) to make retries safe: a repeat returns the first drill with status `200` and `replayed: true`. Without `memberId`, the app picks the member with the fewest drills and skips anyone who got a drill in the last 12 hours. The default `scenarioId` is `surprise`, which picks an enabled scenario the member has not seen, from a different category than their last drill. Without `sendAt`, the drill sends now. On this route a `sendAt` without `Z` or an offset is read as UTC, as it always was; the tools API refuses such a time rather than guess. A `sendAt` in the past also sends now. The app refuses a `sendAt` more than 72 hours ahead.
+All three fields are optional strings, and the body itself is optional. Send an `Idempotency-Key` header (or an `idempotencyKey` field) to make retries safe: a repeat returns the first drill with status `200` and `replayed: true`. Without a key, the same request for the same person (same `memberId`, `scenarioId` and `sendAt`) within two minutes is also treated as a retry, unless the first one failed. Without `memberId`, the app picks the member with the fewest drills and skips anyone who got a drill in the last 12 hours. The default `scenarioId` is `surprise`, which picks an enabled scenario the member has not seen, from a different category than their last drill. Without `sendAt`, the drill sends now. On this route a `sendAt` without `Z` or an offset is read as UTC, as it always was; the tools API refuses such a time rather than guess. A `sendAt` in the past also sends now. The app refuses a `sendAt` more than 72 hours ahead.
 
 Quiet hours use the household's `timeZone` preference. A time before 08:00 or at or after 21:00 local time moves to 08:00 local. A household with no time zone yet gets its drill at the requested time; the setup page saves the organizer's browser time zone when none is set. Surprise picks skip anyone with a drill landing within 12 hours of the new drill's delivery time. The app hands future times to Resend's scheduler. A household can create at most five drills in any one-hour window, counted under a per-household lock so parallel calls can't exceed it, and removing a member doesn't reset the count. Production sends through Resend when `MAIL_ADAPTER=resend`. Other environments use the console adapter.
 
 A drill to a member whose `receivingDrills` is `false` fails with `403` and `member_opted_out`. A successful response has status `201` and contains `drillId`, `memberId`, `memberName`, `scenarioId`, `scenarioLabel`, `from`, `brand`, `previewUrl` (a public preview of the email for the organizer), `scheduledFor`, `scheduledForLocal` when the household has a time zone, and, on this route only, `revealPath`. Never open or share `revealPath`: it is the relative's own link. The errors are:
 
-- `400` for invalid input: `member_not_found`, `scenario_not_found`, `scenario_disabled`, `invalid_send_at`, `send_at_too_far`, `no_members`, or `no_enabled_categories`
-- `403` for an inactive agreement or paused install
+- `400` for invalid input: `scenario_not_found`, `scenario_disabled`, `invalid_send_at`, `send_at_too_far`, `no_members`, or `no_enabled_categories`
+- `404` for `member_not_found`
+- `403` with `household_paused_or_inactive` for an inactive agreement or paused install (before this version the code was `install_inactive_or_paused`), or `member_opted_out`
 - `429` for `rate_limited` or `everyone_recently_drilled`
 - `502` for `delivery_failed`, which also records a `drill.failed` event
 

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, asc, count, desc, eq, getTableColumns, gt, inArray, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, getTableColumns, gt, inArray, like, sql } from "drizzle-orm";
 import scenariosData from "./scenarios.json";
 import { brands } from "./brands";
 import { db, ensureSchema } from "./db";
@@ -193,15 +193,20 @@ export async function createBotDrill(organizerId: string, memberId?: string, sce
   const plan = await withHouseholdLock(organizerId, async (q): Promise<{ error: DrillRequestError } | { replay: PlannedDrill } | { planned: PlannedDrill }> => {
     if (!await canOperate(organizerId, q)) return { error: "install_inactive_or_paused" };
     const householdId = (await householdIdFor(organizerId, q))!;
-    const key = options.idempotencyKey ? `${householdId}:${options.idempotencyKey}` : null;
+    // Without a key, the same explicit request (same person, email and time) within two minutes is
+    // treated as a retry: nobody should get the same practice email twice in a row.
+    const implicitPrefix = !options.idempotencyKey && memberId ? `${householdId}:auto:${createHash("sha256").update(`${memberId}|${scenarioId}|${sendAt ?? ""}`).digest("hex").slice(0, 24)}:` : null;
+    const key = options.idempotencyKey ? `${householdId}:${options.idempotencyKey}` : implicitPrefix ? `${implicitPrefix}${Date.now()}` : null;
     const householdMembers = await getMembers(organizerId, q);
     if (key) {
-      const [existing] = await q.select().from(attempts).where(eq(attempts.idempotencyKey, key));
+      const match = implicitPrefix ? and(like(attempts.idempotencyKey, `${implicitPrefix}%`), gt(attempts.createdAt, new Date(Date.now() - 2 * 60_000))) : eq(attempts.idempotencyKey, key);
+      const [existing] = await q.select().from(attempts).where(match).orderBy(desc(attempts.createdAt)).limit(1);
       if (existing) {
         const [failed] = await q.select({ id: drillEvents.id }).from(drillEvents).where(and(eq(drillEvents.attemptId, existing.id), eq(drillEvents.type, "drill.failed")));
         const member = householdMembers.find((item) => item.id === existing.memberId), scenario = scenarios.find((item) => item.id === existing.scenarioId);
-        if (failed || !member || !scenario) return { error: "delivery_failed" };
-        return { replay: { attempt: attempt(existing), member, scenario } };
+        // An explicit key always gets its first outcome back; an implicit retry of a failed send tries again.
+        if (!implicitPrefix && (failed || !member || !scenario)) return { error: "delivery_failed" };
+        if (!failed && member && scenario) return { replay: { attempt: attempt(existing), member, scenario } };
       }
     }
     if (await countLog(householdId, "drill", new Date(Date.now() - HOUR), undefined, q) >= LIMITS.drillsPerHour) return { error: "rate_limited" };

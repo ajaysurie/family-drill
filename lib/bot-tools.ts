@@ -28,7 +28,7 @@ const STOPPED_THEMSELVES = "This person stopped practice emails themselves, from
 const drillErrors: Record<DrillRequestError, [number, string]> = {
   install_inactive_or_paused: [403, "Drills are paused or the agreement is inactive. Ask the organizer before calling resume_drills."],
   rate_limited: [429, `A household can send at most ${LIMITS.drillsPerHour} drills per hour. One drill per person every week or two works best.`],
-  member_not_found: [400, "Call list_members to get a valid memberId."],
+  member_not_found: [404, "Call list_members to get a valid memberId."],
   member_opted_out: [403, "This person stopped practice emails. Don't send them any."],
   everyone_recently_drilled: [429, "Everyone already has a drill landing within 12 hours of that time. Try a later sendAt, such as tomorrow or in a few days."],
   no_members: [400, "No one is set to receive drills. Add a family member with add_member."],
@@ -130,13 +130,15 @@ export const botTools: BotTool[] = [
     if (memberId === null || scenarioId === null || sendAt === null || idempotencyKey === null) return fail(400, "invalid_request", "memberId, scenarioId, sendAt and idempotencyKey must be strings.");
     if (idempotencyKey !== undefined && (!idempotencyKey.trim() || idempotencyKey.length > 100)) return fail(400, "invalid_request", "idempotencyKey must be 1 to 100 characters.");
     const result = await createBotDrill(organizerId, memberId, scenarioId, sendAt, { idempotencyKey });
-    if ("error" in result) { const [status, hint] = drillErrors[result.error]; return fail(status, result.error, hint); }
+    // One condition, one code: a paused or inactive household reads the same from every tool.
+    if ("error" in result) { const [status, hint] = drillErrors[result.error]; return fail(status, result.error === "install_inactive_or_paused" ? "household_paused_or_inactive" : result.error, hint); }
     const { timeZone } = await getDrillPreferences(organizerId);
     const scheduledFor = result.attempt.scheduledFor;
     return ok({ drillId: result.attempt.id, memberId: result.member.id, memberName: result.member.name, scenarioId: result.scenario.id, scenarioLabel: result.scenario.subject, from: result.scenario.fromName, brand: brands[result.scenario.brandId].name, previewUrl: previewUrl(result.scenario.id), scheduledFor, ...(local(scheduledFor, timeZone) && { scheduledForLocal: local(scheduledFor, timeZone) }), ...(result.replayed && { replayed: true }) }, result.replayed ? 200 : 201);
   } },
   { name: "cancel_drill", title: "Cancel a scheduled drill", readOnly: false, destructive: true, idempotent: true, description: "Cancel a drill that hasn't been delivered yet. Drills already delivered can't be recalled.", inputSchema: schema({ drillId: text("Drill id from send_drill or list_drills.") }, ["drillId"]), async run(organizerId, input) {
     if (typeof input.drillId !== "string") return fail(400, "invalid_request", "drillId is required.");
+    if (!(await listDrills(organizerId)).some((drill) => drill.drillId === input.drillId)) return fail(404, "drill_not_found", "Call list_drills to get a valid drillId.");
     const outcome = await cancelScheduledDrills(organizerId, { drillId: input.drillId });
     if (outcome.cancelled.length) return ok({ cancelled: true });
     if (outcome.notCancelled.length) return fail(502, "cancel_failed", outcome.notCancelled[0].reason);
