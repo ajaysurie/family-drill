@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, gt, isNull } from "drizzle-orm";
+import { and, count, eq, gt, isNull, lt, notExists } from "drizzle-orm";
 import { fetchClientMetadata, isMetadataClientId } from "./client-metadata";
 import { db, ensureSchema } from "./db";
 import { appBaseUrl } from "./email-assets";
@@ -14,6 +14,8 @@ export { describeRedirect, isAllowedRedirect, redirectMatches };
 // "Replace code" on the install page revokes every connected assistant at once.
 export const OAUTH_SCOPE = "family-drill";
 const CODE_TTL_MS = 10 * 60_000;
+const REGISTER_HOURLY_CAP = 60;
+const STALE_CLIENT_TTL_MS = 30 * 24 * 60 * 60_000;
 
 export const corsHeaders = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS", "Access-Control-Allow-Headers": "Content-Type, Authorization, Mcp-Protocol-Version, Mcp-Session-Id, Mcp-Method, Mcp-Name", "Access-Control-Expose-Headers": "WWW-Authenticate, Mcp-Session-Id" };
 
@@ -50,6 +52,15 @@ export async function registerClient(body: unknown) {
   if (!Array.isArray(redirect_uris) || !redirect_uris.length || redirect_uris.length > 10 || redirect_uris.some((uri) => typeof uri !== "string" || uri.length > 500 || !isAllowedRedirect(uri))) return { error: "invalid_redirect_uri" } as const;
   const name = typeof client_name === "string" && client_name.trim() ? client_name.trim().slice(0, 100) : "An AI assistant";
   await ensureSchema();
+  const hourAgo = new Date(Date.now() - 60 * 60_000);
+  const [{ recent }] = await db.select({ recent: count() }).from(oauthClients).where(gt(oauthClients.createdAt, hourAgo));
+  if (recent >= REGISTER_HOURLY_CAP) return { error: "rate_limited" } as const;
+  // Prune stale unused clients opportunistically so anonymous registrations cannot grow the table unboundedly.
+  const staleBefore = new Date(Date.now() - STALE_CLIENT_TTL_MS);
+  await db.delete(oauthClients).where(and(
+    lt(oauthClients.createdAt, staleBefore),
+    notExists(db.select({ code: oauthCodes.code }).from(oauthCodes).where(and(eq(oauthCodes.clientId, oauthClients.id), gt(oauthCodes.expiresAt, new Date())))),
+  ));
   const [client] = await db.insert(oauthClients).values({ id: randomBytes(16).toString("hex"), name, redirectUris: JSON.stringify(redirect_uris) }).returning();
   return { client: { id: client.id, name: client.name, redirectUris: redirect_uris as string[] } } as const;
 }

@@ -9,6 +9,12 @@ export const db = drizzle(client);
 
 let bootstrap: Promise<unknown> | undefined;
 
+export function shouldSeedDemo(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.FAMILY_DRILL_SEED_DEMO === "true") return true;
+  if (env.FAMILY_DRILL_SEED_DEMO === "false") return false;
+  return env.VERCEL_ENV !== "production";
+}
+
 // Every cold start checks the schema once. The ALTER statements take table locks, so they only run
 // when the schema is behind, and a lock timeout keeps a slow reader from stalling every request.
 export function ensureSchema() {
@@ -19,7 +25,7 @@ export function ensureSchema() {
       if (current) return;
       await transaction`set local lock_timeout = '10s'`;
       await transaction.unsafe(foundationSql);
-      await transaction.unsafe(seedSql);
+      if (shouldSeedDemo()) await transaction.unsafe(seedSql);
     });
     bootstrap.catch(() => { bootstrap = undefined; });
   }

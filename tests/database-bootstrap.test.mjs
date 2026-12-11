@@ -18,7 +18,8 @@ test("the runtime bootstrap applies the idempotent foundation and demo seed", as
   assert.equal(embeddedSeed?.trim(), seed.trim());
   assert.match(migration, /CREATE TABLE IF NOT EXISTS "Attempt"/);
   assert.match(seed, /'attempt-leo'.*'drill-leo'/);
-  assert.match(database, /pg_advisory_xact_lock[\s\S]*foundationSql[\s\S]*seedSql/);
+  assert.match(database, /pg_advisory_xact_lock[\s\S]*foundationSql[\s\S]*shouldSeedDemo\(\)[\s\S]*seedSql/);
+  assert.match(database, /VERCEL_ENV !== "production"/);
   assert.match(store, /findAttempt\(token: string\) \{ await ensureSchema\(\);/);
 });
 
