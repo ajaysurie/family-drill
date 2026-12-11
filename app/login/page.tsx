@@ -13,12 +13,13 @@ const errorMessage = (code?: string) => !code ? null : code === "Verification"
   ? "That sign-in link has expired or was already used. Enter your email and we'll send a new one."
   : "We couldn't sign you in. Please try again in a minute.";
 
-// Gated pages send signed-out visitors here with an absolute ?callbackUrl; keep only its path on this site.
-function pathOnThisSite(value?: string) {
+// Keeps only the path of ?next, or of the absolute ?callbackUrl that gated pages send. The URL parser turns "/\host"
+// into "//host", which safeNext then refuses, so a crafted link can't bounce a signed-in organizer to another site.
+function pathOnly(value?: string) {
   if (!value) return undefined;
   try {
-    const base = new URL(appBaseUrl()), url = new URL(value, base);
-    return url.origin === base.origin ? `${url.pathname}${url.search}${url.hash}` : undefined;
+    const url = new URL(value, appBaseUrl());
+    return `${url.pathname}${url.search}${url.hash}`;
   } catch {
     return undefined;
   }
@@ -26,7 +27,7 @@ function pathOnThisSite(value?: string) {
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string; callbackUrl?: string; error?: string }> }) {
   const params = await searchParams;
-  const next = safeNext(params.next ?? pathOnThisSite(params.callbackUrl));
+  const next = safeNext(pathOnly(params.next ?? params.callbackUrl));
   if (await auth()) redirect(next);
   const error = errorMessage(params.error);
   return <section className="card login"><span className="eyebrow">Organizer sign in</span><h1>Sign in to connect your assistant.</h1>
