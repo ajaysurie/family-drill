@@ -19,6 +19,12 @@ test("private, loopback and link-local addresses are refused", () => {
   for (const ip of ["93.184.216.34", "2606:4700::1111", "172.32.0.1"]) assert.equal(isPublicAddress(ip), true, ip);
 });
 
+test("IPv4 addresses hidden inside IPv6 forms are refused too", () => {
+  for (const ip of ["::ffff:7f00:1", "[::ffff:7f00:1]", "::ffff:a9fe:a9fe", "::7f00:1", "64:ff9b::a9fe:a9fe", "2002:7f00:1::", "::ffff:0a00:0001", "ff02::1", "2001:db8::1", "::"]) assert.equal(isPublicAddress(ip), false, ip);
+  assert.equal(isPublicAddress("::ffff:5db8:d822"), true, "a mapped public address is still public");
+  assert.equal(isPublicAddress("not-an-ip"), false);
+});
+
 test("a document is accepted only when it names itself and lists safe redirects", () => {
   assert.deepEqual(parseClientMetadata(id, { client_id: id, client_name: " Muse ", redirect_uris: ["https://assistant.example/cb"] }, httpsOnly), { name: "Muse", redirectUris: ["https://assistant.example/cb"] });
   assert.equal(parseClientMetadata(id, { client_id: "https://other.example/c.json", redirect_uris: ["https://assistant.example/cb"] }, httpsOnly), undefined);

@@ -5,15 +5,17 @@ import { db, ensureSchema } from "./db";
 import { appBaseUrl } from "./email-assets";
 import { oauthClients, oauthCodes } from "./schema";
 import { verifyInstall } from "./store";
+import { describeRedirect, isAllowedRedirect, redirectMatches } from "./redirects";
+
+export { describeRedirect, isAllowedRedirect, redirectMatches };
 
 // OAuth 2.1 for MCP connectors (Meta Muse, Claude, ChatGPT and others that sign in instead of
 // taking a pasted secret). The access token it issues is the household's install code, so
 // "Replace code" on the install page revokes every connected assistant at once.
 export const OAUTH_SCOPE = "family-drill";
 const CODE_TTL_MS = 10 * 60_000;
-const BLOCKED_SCHEMES = new Set(["javascript:", "data:", "file:", "vbscript:", "about:"]);
 
-export const corsHeaders = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS", "Access-Control-Allow-Headers": "Content-Type, Authorization, Mcp-Protocol-Version, Mcp-Session-Id, Mcp-Method, Mcp-Name" };
+export const corsHeaders = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS", "Access-Control-Allow-Headers": "Content-Type, Authorization, Mcp-Protocol-Version, Mcp-Session-Id, Mcp-Method, Mcp-Name", "Access-Control-Expose-Headers": "WWW-Authenticate, Mcp-Session-Id" };
 
 export const authorizationServerMetadata = (base: string) => ({
   issuer: base,
@@ -31,18 +33,6 @@ export const authorizationServerMetadata = (base: string) => ({
 
 export const protectedResourceMetadata = (base: string) => ({ resource: `${base}/api/mcp`, resource_name: "Family Drill", authorization_servers: [base], scopes_supported: [OAUTH_SCOPE], bearer_methods_supported: ["header"] });
 
-// Web clients must use HTTPS; localhost and native-app custom schemes are allowed.
-export function isAllowedRedirect(uri: string) {
-  try {
-    const url = new URL(uri);
-    if (url.protocol === "https:") return true;
-    if (url.protocol === "http:") return ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-    return !BLOCKED_SCHEMES.has(url.protocol);
-  } catch {
-    return false;
-  }
-}
-
 // Every redirect back to the assistant names this server as issuer (RFC 9207), so a client talking
 // to several authorization servers can tell which one answered.
 export function authorizationResponse(redirectUri: string, values: Record<string, string>, state?: string) {
@@ -57,7 +47,7 @@ export const pkceChallenge = (verifier: string) => createHash("sha256").update(v
 
 export async function registerClient(body: unknown) {
   const { client_name, redirect_uris } = (body ?? {}) as Record<string, unknown>;
-  if (!Array.isArray(redirect_uris) || !redirect_uris.length || redirect_uris.some((uri) => typeof uri !== "string" || !isAllowedRedirect(uri))) return { error: "invalid_redirect_uri" } as const;
+  if (!Array.isArray(redirect_uris) || !redirect_uris.length || redirect_uris.length > 10 || redirect_uris.some((uri) => typeof uri !== "string" || uri.length > 500 || !isAllowedRedirect(uri))) return { error: "invalid_redirect_uri" } as const;
   const name = typeof client_name === "string" && client_name.trim() ? client_name.trim().slice(0, 100) : "An AI assistant";
   await ensureSchema();
   const [client] = await db.insert(oauthClients).values({ id: randomBytes(16).toString("hex"), name, redirectUris: JSON.stringify(redirect_uris) }).returning();
@@ -81,15 +71,16 @@ async function getClient(id: string) {
 
 export type AuthorizeRequest = { clientId: string; clientName: string; redirectUri: string; state?: string; codeChallenge: string };
 
-// Errors before the redirect URI is trusted are shown on our page; later ones go back to the client.
-export async function parseAuthorizeRequest(params: Record<string, string | undefined>): Promise<{ request: AuthorizeRequest } | { error: string; redirect?: string }> {
+// Every problem found before the organizer has chosen Allow or Cancel is shown on Family Drill's own
+// page. Anyone can register a client, so redirecting those errors would turn this domain into an
+// open redirect to any address (RFC 9700 section 4.11.2).
+export async function parseAuthorizeRequest(params: Record<string, string | undefined>): Promise<{ request: AuthorizeRequest } | { error: string }> {
   const client = params.client_id ? await getClient(params.client_id) : undefined;
   if (!client) return { error: params.client_id && isMetadataClientId(params.client_id) ? "Family Drill couldn't read this assistant's connection details. Try adding the connector again in a minute." : "This assistant isn't registered with Family Drill. Try adding the connector again." };
   const redirectUri = params.redirect_uri ?? (client.redirectUris.length === 1 ? client.redirectUris[0] : undefined);
-  if (!redirectUri || !client.redirectUris.includes(redirectUri)) return { error: "The assistant sent a return address Family Drill doesn't recognize." };
-  const back = (error: string) => ({ error, redirect: authorizationResponse(redirectUri, { error }, params.state) });
-  if (params.response_type !== "code") return back("unsupported_response_type");
-  if (!params.code_challenge || params.code_challenge_method !== "S256") return back("invalid_request");
+  if (!redirectUri || !isAllowedRedirect(redirectUri) || !redirectMatches(client.redirectUris, redirectUri)) return { error: "The assistant sent a return address Family Drill doesn't recognize." };
+  if (params.response_type !== "code") return { error: "This assistant asked to connect in a way Family Drill doesn't support. Try adding the connector again, or use the install code instead." };
+  if (!params.code_challenge || params.code_challenge_method !== "S256") return { error: "This assistant's request is missing a security step Family Drill requires. Try adding the connector again, or use the install code instead." };
   return { request: { clientId: client.id, clientName: client.name, redirectUri, state: params.state, codeChallenge: params.code_challenge } };
 }
 

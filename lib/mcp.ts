@@ -4,18 +4,24 @@ import { appBaseUrl } from "./email-assets";
 import { corsHeaders } from "./oauth";
 import { handleMessage, rpcError, type JsonRpcMessage, type McpServer } from "./mcp-protocol";
 
-export const MCP_INSTRUCTIONS = "Family Drill sends a household safe, fictional scam-practice emails so relatives learn to spot real scams. Call get_status first and follow its nextSteps. Only add people the organizer says agreed to practice. Never reveal upcoming drills to recipients. If anyone asks to stop, set receivingDrills to false with update_member right away, or call pause_drills. After a click, coach kindly with get_drill. Celebrate reports with record_report. The full guide is at /agent.md.";
+export const mcpInstructions = () => `Family Drill sends one household safe, fictional scam-practice emails so relatives learn to spot real scams. Call get_status first and follow its nextSteps; resolve words like "tomorrow" against its householdNow. Only add the organizer's own family or people who live with them, and only after each person agreed; decline neighbors, friends, coworkers and anyone who hasn't agreed. Never reveal upcoming drills to recipients. If anyone asks to stop, set receivingDrills to false with update_member right away, or call pause_drills. A person who stopped practice emails themselves can only restart them from their own email. After a click, coach kindly with get_drill. Celebrate reports with record_report. Pass an idempotencyKey to send_drill so a retry never sends twice. The full guide is at ${appBaseUrl()}/agent.md.`;
+const MAX_BATCH = 10;
 
 export async function handleMcpRequest(request: Request, token: string | null) {
   const bot = await authenticateBot(token);
   if (!bot) return Response.json(rpcError(null, -32001, "Unauthorized: use the install code from your Family Drill install page.").body, { status: 401, headers: { ...corsHeaders, "WWW-Authenticate": `Bearer resource_metadata="${appBaseUrl()}/.well-known/oauth-protected-resource"` } });
   let payload: unknown;
   try { payload = await request.json(); } catch { return Response.json(rpcError(null, -32700, "Parse error").body, { status: 400, headers: corsHeaders }); }
-  const server: McpServer = { instructions: MCP_INSTRUCTIONS, tools: botTools, callTool: (name, args) => callBotTool(name, bot.organizerId, args) };
+  const server: McpServer = { instructions: mcpInstructions(), tools: botTools, callTool: (name, args) => callBotTool(name, bot.organizerId, args) };
   const messages = (Array.isArray(payload) ? payload : [payload]) as JsonRpcMessage[];
-  const requests = messages.filter((message) => message && typeof message === "object" && "method" in message && message.id !== undefined);
+  if (Array.isArray(payload) && (!messages.length || messages.length > MAX_BATCH)) return Response.json(rpcError(null, -32600, `Invalid Request: send between 1 and ${MAX_BATCH} messages per batch`).body, { status: 400, headers: corsHeaders });
+  // Notifications (no id) get no reply; anything else that isn't a request is an invalid request.
+  const isObject = (message: unknown): message is JsonRpcMessage => Boolean(message) && typeof message === "object" && !Array.isArray(message);
+  const requests = messages.filter((message) => !isObject(message) || message.id !== undefined || typeof message.method !== "string");
   if (!requests.length) return new Response(null, { status: 202, headers: corsHeaders });
-  const replies = await Promise.all(requests.map((message) => handleMessage(message, request.headers, server)));
+  // Batch entries run one at a time so household limits see each earlier call.
+  const replies = [];
+  for (const message of requests) replies.push(await handleMessage(message, request.headers, server));
   // Batches only exist in legacy MCP, where every reply is a 200.
   if (Array.isArray(payload)) return Response.json(replies.map((item) => item.body), { headers: corsHeaders });
   return Response.json(replies[0].body, { status: replies[0].status, headers: corsHeaders });

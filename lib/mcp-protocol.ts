@@ -9,14 +9,22 @@ const VERSION_META = "io.modelcontextprotocol/protocolVersion";
 const SERVER_INFO = { name: "family-drill", title: "Family Drill", version: "1.0.0" };
 
 export type JsonRpcMessage = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
-export type McpTool = { name: string; title: string; description: string; inputSchema: unknown; readOnly: boolean };
+export type ToolHints = { readOnly: boolean; destructive?: boolean; idempotent?: boolean; openWorld?: boolean };
+export type McpTool = { name: string; title: string; description: string; inputSchema: unknown } & ToolHints;
 export type McpServer = { instructions: string; tools: McpTool[]; callTool: (name: string, args: unknown) => Promise<{ status: number; body: unknown }> };
 export type McpReply = { status: number; body: unknown };
 
 const reply = (id: JsonRpcMessage["id"], result: unknown): McpReply => ({ status: 200, body: { jsonrpc: "2.0", id, result } });
 export const rpcError = (id: JsonRpcMessage["id"], code: number, message: string, data?: unknown, status = 200): McpReply => ({ status, body: { jsonrpc: "2.0", id: id ?? null, error: { code, message, ...(data !== undefined && { data }) } } });
 
-const toolList = (tools: McpTool[]) => tools.map(({ name, title, description, inputSchema, readOnly }) => ({ name, title, description, inputSchema, annotations: { title, readOnlyHint: readOnly, destructiveHint: name === "remove_member", openWorldHint: name === "send_drill" || name === "add_member" } }));
+// Each tool states its own hints. Sending email, overwriting settings and cancelling are irreversible,
+// so those tools are marked destructive; directories and clients use these to decide when to ask first.
+const toolList = (tools: McpTool[]) => tools.map(({ name, title, description, inputSchema, readOnly, destructive, idempotent, openWorld }) => ({ name, title, description, inputSchema, annotations: { title, readOnlyHint: readOnly, destructiveHint: !readOnly && Boolean(destructive), idempotentHint: readOnly || Boolean(idempotent), openWorldHint: Boolean(openWorld) } }));
+
+// 2026-07-28 requires caching hints on discover and list results. The tool list and server
+// description are the same for every household, so they are public.
+const DISCOVER_CACHE = { ttlMs: 3_600_000, cacheScope: "public" } as const;
+const TOOLS_CACHE = { ttlMs: 300_000, cacheScope: "public" } as const;
 
 // Returns the header that disagrees with the body, or undefined when they match.
 function headerMismatch(message: JsonRpcMessage, version: string, headers: Headers) {
@@ -29,7 +37,8 @@ async function callTool(server: McpServer, id: JsonRpcMessage["id"], params: Rec
   const name = typeof params.name === "string" ? params.name : "";
   if (!server.tools.some((tool) => tool.name === name)) return rpcError(id, -32602, `Unknown tool: ${name}`);
   const { status, body } = await server.callTool(name, params.arguments);
-  return reply(id, { ...(modern && { resultType: "complete" }), content: [{ type: "text", text: JSON.stringify(body, null, 2) }], structuredContent: body, isError: status >= 400 });
+  // Compact JSON keeps long drill lists inside client tool-result limits; structuredContent carries the same data.
+  return reply(id, { ...(modern && { resultType: "complete" }), content: [{ type: "text", text: JSON.stringify(body) }], structuredContent: body, isError: status >= 400 });
 }
 
 async function handleModern(message: JsonRpcMessage, version: string, headers: Headers, server: McpServer): Promise<McpReply> {
@@ -37,9 +46,9 @@ async function handleModern(message: JsonRpcMessage, version: string, headers: H
   if (!MODERN_VERSIONS.includes(version)) return rpcError(id, -32022, "Unsupported protocol version", { supported: [...MODERN_VERSIONS, ...LEGACY_VERSIONS], requested: version }, 400);
   const mismatch = headerMismatch(message, version, headers);
   if (mismatch) return rpcError(id, -32020, `Header mismatch: ${mismatch} is missing or does not match the request body`, undefined, 400);
-  if (method === "server/discover") return reply(id, { resultType: "complete", supportedVersions: [...MODERN_VERSIONS, ...LEGACY_VERSIONS], capabilities: { tools: {} }, _meta: { "io.modelcontextprotocol/serverInfo": SERVER_INFO }, instructions: server.instructions });
+  if (method === "server/discover") return reply(id, { resultType: "complete", supportedVersions: [...MODERN_VERSIONS, ...LEGACY_VERSIONS], capabilities: { tools: {} }, _meta: { "io.modelcontextprotocol/serverInfo": SERVER_INFO }, instructions: server.instructions, ...DISCOVER_CACHE });
   if (method === "ping") return reply(id, { resultType: "complete" });
-  if (method === "tools/list") return reply(id, { resultType: "complete", tools: toolList(server.tools) });
+  if (method === "tools/list") return reply(id, { resultType: "complete", tools: toolList(server.tools), ...TOOLS_CACHE });
   if (method === "tools/call") return callTool(server, id, params, true);
   return rpcError(id, -32601, `Method not found: ${method}`, undefined, 404);
 }

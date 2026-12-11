@@ -27,12 +27,16 @@ test("a modern client can discover the server without a handshake", async () => 
   assert.ok(body.result.supportedVersions.includes("2025-11-25"));
   assert.deepEqual(body.result.capabilities, { tools: {} });
   assert.equal(body.result.instructions, server.instructions);
+  assert.equal(body.result.ttlMs, 3600000, "2026-07-28 requires caching hints on discover");
+  assert.equal(body.result.cacheScope, "public");
 });
 
 test("modern tool calls run and mark their results complete", async () => {
   const list = await modern("tools/list");
   assert.equal(list.body.result.resultType, "complete");
   assert.equal(list.body.result.tools[0].name, "get_status");
+  assert.equal(typeof list.body.result.ttlMs, "number", "tools/list carries ttlMs, or the official SDK client rejects it");
+  assert.equal(list.body.result.cacheScope, "public");
   const call = await modern("tools/call", { name: "get_status", arguments: { a: 1 } });
   assert.equal(call.status, 200);
   assert.equal(call.body.result.resultType, "complete");
@@ -70,4 +74,23 @@ test("legacy clients still get the initialize handshake", async () => {
   assert.equal(list.status, 200);
   assert.equal(list.body.result.resultType, undefined);
   assert.equal((await legacy("resources/list")).body.error.code, -32601);
+});
+
+test("tool hints come from each tool, and only read-only tools skip the destructive hint", async () => {
+  const hinted = { ...server, tools: [
+    { name: "list_members", title: "List", description: "", inputSchema: { type: "object" }, readOnly: true },
+    { name: "send_drill", title: "Send", description: "", inputSchema: { type: "object" }, readOnly: false, destructive: true, openWorld: true },
+    { name: "resume_drills", title: "Resume", description: "", inputSchema: { type: "object" }, readOnly: false, idempotent: true },
+  ] };
+  const { body } = await handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" }, new Headers(), hinted);
+  const hints = Object.fromEntries(body.result.tools.map((tool) => [tool.name, tool.annotations]));
+  assert.deepEqual(hints.list_members, { title: "List", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+  assert.deepEqual(hints.send_drill, { title: "Send", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true });
+  assert.equal(hints.resume_drills.destructiveHint, false);
+  assert.equal(hints.resume_drills.idempotentHint, true);
+});
+
+test("tool results send compact JSON text alongside the structured content", async () => {
+  const call = await legacy("tools/call", { name: "get_status", arguments: {} });
+  assert.equal(call.body.result.content[0].text, JSON.stringify({ ready: true }));
 });
